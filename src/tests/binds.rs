@@ -3,11 +3,13 @@ use std::fmt::Write as _;
 use insta::assert_snapshot;
 use niri_config::{Action, BoundAction, Config};
 use smithay::backend::input::{InputEvent, InputTime, KeyState, Keycode};
+use smithay::input::keyboard::keysyms::{KEY_Shift_L, KEY_Super_L, KEY_q, KEY_w, KEY_KP_1};
 use smithay::input::keyboard::xkb::Keymap;
 use wayland_client::protocol::wl_pointer;
 use wayland_client::protocol::wl_surface::WlSurface;
 
-use crate::tests::client::ClientId;
+use crate::protocols::raw::xx_hotkey::v1::client::xx_hotkey_manager_v1::Modifiers as HotkeyModifiers;
+use crate::tests::client::{ClientId, State};
 use crate::tests::fixture::Fixture;
 use crate::tests::test_input_backend::{TestInputBackend, TestKeyboardKeyEvent};
 
@@ -103,7 +105,7 @@ fn set_up(config: &str) -> (Fixture, ClientId, WlSurface) {
         };
         for action in actions.into_iter().flatten() {
             // knuffel doesn't understand #[cfg(test)]...
-            if !matches!(action, Action::Screenshot(_, _)) {
+            if !matches!(action, Action::Screenshot(_, _, _)) {
                 *action = Action::TestAction;
             }
         }
@@ -138,6 +140,9 @@ fn run_f(f: &mut Fixture, id: ClientId, surface: &WlSurface, input: &str) -> Str
     });
 
     let mut rv = String::new();
+    for event in f.client(id).state.recent_hotkey_events() {
+        let _ = writeln!(&mut rv, "    hotkey {event}");
+    }
     for event in f.client(id).state.recent_keyboard_events(surface) {
         let _ = writeln!(&mut rv, "    surface {event}");
     }
@@ -216,6 +221,10 @@ fn run_f(f: &mut Fixture, id: ClientId, surface: &WlSurface, input: &str) -> Str
         let diff = f.niri().test_action_count - prev;
         for _ in 0..diff {
             let _ = writeln!(&mut rv, "    niri test-action");
+        }
+
+        for event in f.client(id).state.recent_hotkey_events() {
+            let _ = writeln!(&mut rv, "    hotkey {event}");
         }
 
         for event in f.client(id).state.recent_keyboard_events(surface) {
@@ -527,6 +536,9 @@ fn layouts() {
     binds {
         Q { close-window; }
         Shift+Slash { close-window; }
+        Cyrillic_ya { close-window; }
+        Shift+Cyrillic_che { close-window; }
+        Shift+Cyrillic_ES { close-window; }
     }
     "#;
 
@@ -583,9 +595,8 @@ fn layouts() {
     "
     );
 
-    // In ru, / is on the \ / key (so, Shift + \). So, arguably, it would make sense for Shift + /
-    // to trigger it, but it currently doesn't (niri requires an unshifted trigger key, despite
-    // working fine with capital case alphabetic keys).
+    // In ru, / is on the \ / key (so, Shift + \). So, Shift + \ inputs / and triggers
+    // the Shift + / bind.
     assert_snapshot!(
         run(c, "+LALT -LALT +LFSH +BKSL -BKSL -LFSH"),
         @"
@@ -598,14 +609,341 @@ fn layouts() {
         surface key pressed: 42
         surface modifiers: depressed=1, latched=0, locked=0, group=1
     +BKSL  51 XK_slash
-        surface key pressed: 43
+        niri test-action
     -BKSL  51 XK_slash
-        surface key released: 43
     -LFSH  50 XK_Shift_L
         surface key released: 42
         surface modifiers: depressed=0, latched=0, locked=0, group=1
     "
     );
+
+    // Я should trigger the Cyrillic_ya bind. (Nobody binds keys like this in Russia,
+    // but people do in other countries with their non-ASCII characters.)
+    assert_snapshot!(
+        run(c, "+LALT -LALT +LatZ -LatZ"),
+        @"
+    +LALT  64 XK_ISO_Next_Group
+        surface key pressed: 56
+        surface modifiers: depressed=0, latched=0, locked=0, group=1
+    -LALT  64 XK_ISO_Next_Group
+        surface key released: 56
+    +AB01  52 XK_Cyrillic_ya
+        niri test-action
+    -AB01  52 XK_Cyrillic_ya
+    "
+    );
+
+    // Non-ASCII binds should also be case-insensitive where reasonable, just like ASCII ones. Or,
+    // more accurately, the trigger key for a Modifier+key bind should be Modifier-insensitive.
+    assert_snapshot!(
+        run(c, "+LALT -LALT +LFSH +LatX -LatX -LFSH"),
+        @"
+    +LALT  64 XK_ISO_Next_Group
+        surface key pressed: 56
+        surface modifiers: depressed=0, latched=0, locked=0, group=1
+    -LALT  64 XK_ISO_Next_Group
+        surface key released: 56
+    +LFSH  50 XK_Shift_L
+        surface key pressed: 42
+        surface modifiers: depressed=1, latched=0, locked=0, group=1
+    +AB02  53 XK_Cyrillic_CHE
+        niri test-action
+    -AB02  53 XK_Cyrillic_CHE
+    -LFSH  50 XK_Shift_L
+        surface key released: 42
+        surface modifiers: depressed=0, latched=0, locked=0, group=1
+    "
+    );
+    assert_snapshot!(
+        run(c, "+LALT -LALT +LFSH +LatC -LatC -LFSH"),
+        @"
+    +LALT  64 XK_ISO_Next_Group
+        surface key pressed: 56
+        surface modifiers: depressed=0, latched=0, locked=0, group=1
+    -LALT  64 XK_ISO_Next_Group
+        surface key released: 56
+    +LFSH  50 XK_Shift_L
+        surface key pressed: 42
+        surface modifiers: depressed=1, latched=0, locked=0, group=1
+    +AB03  54 XK_Cyrillic_ES
+        niri test-action
+    -AB03  54 XK_Cyrillic_ES
+    -LFSH  50 XK_Shift_L
+        surface key released: 42
+        surface modifiers: depressed=0, latched=0, locked=0, group=1
+    "
+    );
+
+    // ASCII binds on Russian should search the configured ASCII layout, not QWERTY.
+    // LatR corresponds to P on colemak_dh_ortho.
+    let c = r#"
+    input {
+        keyboard {
+            xkb {
+                layout "us,ru"
+                variant "colemak_dh_ortho,"
+                options "grp:lalt_toggle"
+            }
+        }
+    }
+
+    binds {
+        P { close-window; }
+    }
+    "#;
+    assert_snapshot!(run(c, "+LALT -LALT +LatR -LatR"),
+    @"
+    +LALT  64 XK_ISO_Next_Group
+        surface key pressed: 56
+        surface modifiers: depressed=0, latched=0, locked=0, group=1
+    -LALT  64 XK_ISO_Next_Group
+        surface key released: 56
+    +AD04  27 XK_Cyrillic_ka
+        niri test-action
+    -AD04  27 XK_Cyrillic_ka
+    ");
+
+    // ASCII fallback should find the first configured ASCII layout.
+    let c = r#"
+    input {
+        keyboard {
+            xkb {
+                layout "ru,us,us"
+                variant ",colemak_dh_ortho,"
+                options "grp:lalt_toggle"
+            }
+        }
+    }
+
+    binds {
+        P { close-window; }
+    }
+    "#;
+    // Input in ru (should fall back to us-colemak),
+    // then input in us-colemak (no fallback, works),
+    // then input in us-qwerty (no fallback, no bind).
+    assert_snapshot!(run(c, "+LatR -LatR +LALT -LALT +LatR -LatR +LALT -LALT +LatR -LatR"),
+    @"
+    +AD04  27 XK_Cyrillic_ka
+        niri test-action
+    -AD04  27 XK_Cyrillic_ka
+    +LALT  64 XK_ISO_Next_Group
+        surface key pressed: 56
+        surface modifiers: depressed=0, latched=0, locked=0, group=1
+    -LALT  64 XK_ISO_Next_Group
+        surface key released: 56
+    +AD04  27 XK_p
+        niri test-action
+    -AD04  27 XK_p
+    +LALT  64 XK_ISO_Next_Group
+        surface key pressed: 56
+        surface modifiers: depressed=0, latched=0, locked=0, group=2
+    -LALT  64 XK_ISO_Next_Group
+        surface key released: 56
+    +AD04  27 XK_r
+        surface key pressed: 19
+    -AD04  27 XK_r
+        surface key released: 19
+    ");
+
+    // ASCII fallback should include non-alphabetic characters so more binds keep working on us,ru.
+    let c = r#"
+    input {
+        keyboard {
+            xkb {
+                layout "ru,us"
+            }
+        }
+    }
+
+    binds {
+        Comma { close-window; }
+        BracketLeft { close-window; }
+    }
+    "#;
+    assert_snapshot!(run(c, "+AD11 -AD11 +AB08 -AB08"),
+    @"
+    +AD11  34 XK_Cyrillic_ha
+        niri test-action
+    -AD11  34 XK_Cyrillic_ha
+    +AB08  59 XK_Cyrillic_be
+        niri test-action
+    -AB08  59 XK_Cyrillic_be
+    ");
+
+    // Non-alphabetic ASCII characters shouldn't fallback to other layouts to avoid surprises.
+    // Q is ' on US Dvorak.
+    let c = r#"
+    input {
+        keyboard {
+            xkb {
+                layout "us,us"
+                variant "dvorak,"
+                options "grp:lalt_toggle"
+            }
+        }
+    }
+
+    binds {
+        Q { close-window; }
+    }
+    "#;
+    assert_snapshot!(run(c, "+LatQ -LatQ +LALT +LALT +LatQ -LatQ"),
+    @"
+    +AD01  24 XK_apostrophe
+        surface key pressed: 16
+    -AD01  24 XK_apostrophe
+        surface key released: 16
+    +LALT  64 XK_ISO_Next_Group
+        surface key pressed: 56
+        surface modifiers: depressed=0, latched=0, locked=0, group=1
+    +LALT  64 XK_ISO_Next_Group
+    +AD01  24 XK_q
+        niri test-action
+    -AD01  24 XK_q
+    ");
+
+    // ASCII fallback shouldn't depend on holding modifiers like Shift so that binds with these
+    // modifiers can reliably be fallen back to.
+    //
+    // On il, the ; : key is hebrew_finalpe :, meaning that ; is not ASCII but Shift+; is.
+    // We don't want the fallback to differ in this case.
+    let c = r#"
+    input {
+        keyboard {
+            xkb {
+                layout "il,us"
+            }
+        }
+    }
+
+    binds {
+        Semicolon { close-window; }
+        Shift+Semicolon { close-window; }
+    }
+    "#;
+    assert_snapshot!(run(c, "+AC10 -AC10 +LFSH +AC10 -AC10"),
+    @"
+    +AC10  47 XK_hebrew_finalpe
+        niri test-action
+    -AC10  47 XK_hebrew_finalpe
+    +LFSH  50 XK_Shift_L
+        surface key pressed: 42
+        surface modifiers: depressed=1, latched=0, locked=0, group=0
+    +AC10  47 XK_colon
+        niri test-action
+    -AC10  47 XK_colon
+    ");
+
+    // ASCII fallback should work on dead keys too.
+    //
+    // Greek has a dead key on ;.
+    let c = r#"
+    input {
+        keyboard {
+            xkb {
+                layout "gr,us"
+            }
+        }
+    }
+
+    binds {
+        Semicolon { close-window; }
+    }
+    "#;
+    assert_snapshot!(run(c, "+AC10 -AC10"),
+    @"
+    +AC10  47 XK_dead_acute
+        niri test-action
+    -AC10  47 XK_dead_acute
+    ");
+
+    // We require the modifiers to match the bind for it to trigger.
+    // So Ctrl-? cannot be triggered on us-qwerty since entering ? necessarily requires a Shift.
+    // If you spell out Shift like Super-Shift-?, it should be triggerable.
+    let c = r#"
+    input {
+        keyboard {
+            xkb {
+                layout "us"
+            }
+        }
+    }
+
+    binds {
+        Ctrl+question { close-window; }
+        Super+Shift+question { close-window; }
+    }
+    "#;
+    assert_snapshot!(run(c, "+LCTL +AB10 -AB10 +LFSH +AB10 -AB10"),
+    @"
+    +LCTL  37 XK_Control_L
+        surface key pressed: 29
+        surface modifiers: depressed=4, latched=0, locked=0, group=0
+    +AB10  61 XK_slash
+        surface key pressed: 53
+    -AB10  61 XK_slash
+        surface key released: 53
+    +LFSH  50 XK_Shift_L
+        surface key pressed: 42
+        surface modifiers: depressed=5, latched=0, locked=0, group=0
+    +AB10  61 XK_question
+        surface key pressed: 53
+    -AB10  61 XK_question
+        surface key released: 53
+    ");
+    assert_snapshot!(run(c, "+LWIN +LFSH +AB10 -AB10"),
+    @"
+    +LWIN 133 XK_Super_L
+        surface key pressed: 125
+        surface modifiers: depressed=64, latched=0, locked=0, group=0
+    +LFSH  50 XK_Shift_L
+        surface key pressed: 42
+        surface modifiers: depressed=65, latched=0, locked=0, group=0
+    +AB10  61 XK_question
+        niri test-action
+    -AB10  61 XK_question
+    ");
+
+    // The BÉPO example from the docs. The key should be bindable by both « and < trigger.
+    // But you have to spell out Mod5 since niri requires all modifiers be spelled.
+    let c = r#"
+    input {
+        keyboard {
+            xkb {
+                layout "fr"
+                variant "bepo"
+            }
+        }
+    }
+
+    binds {
+        Super+Mod5+guillemotleft { close-window; }
+        Ctrl+Mod5+less { close-window; }
+    }
+    "#;
+    assert_snapshot!(run(c, "+LWIN +RALT +AE02"),
+    @"
+    +LWIN 133 XK_Super_L
+        surface key pressed: 125
+        surface modifiers: depressed=64, latched=0, locked=0, group=0
+    +RALT 108 XK_ISO_Level3_Shift
+        surface key pressed: 100
+        surface modifiers: depressed=192, latched=0, locked=0, group=0
+    +AE02  11 XK_less
+        niri test-action
+    ");
+    assert_snapshot!(run(c, "+LCTL +RALT +AE02"),
+    @"
+    +LCTL  37 XK_Control_L
+        surface key pressed: 29
+        surface modifiers: depressed=4, latched=0, locked=0, group=0
+    +RALT 108 XK_ISO_Level3_Shift
+        surface key pressed: 100
+        surface modifiers: depressed=132, latched=0, locked=0, group=0
+    +AE02  11 XK_less
+        niri test-action
+    ");
 }
 
 #[test]
@@ -686,8 +1024,10 @@ fn release_binds() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +AD01  24 XK_q
+        surface key pressed: 16
     -AD01  24 XK_q
         niri test-action
+        surface key released: 16
     -LWIN 133 XK_Super_L
         surface key released: 125
         surface modifiers: depressed=0, latched=0, locked=0, group=0
@@ -699,11 +1039,13 @@ fn release_binds() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +AD01  24 XK_q
+        surface key pressed: 16
     -LWIN 133 XK_Super_L
         surface key released: 125
         surface modifiers: depressed=0, latched=0, locked=0, group=0
     -AD01  24 XK_q
         niri test-action
+        surface key released: 16
     ");
 
     // Another key in between cancels it, no matter the trigger.
@@ -712,6 +1054,7 @@ fn release_binds() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +AD01  24 XK_q
+        surface key pressed: 16
     +AC01  38 XK_a
         surface key pressed: 30
     -AC01  38 XK_a
@@ -720,6 +1063,7 @@ fn release_binds() {
         surface key released: 125
         surface modifiers: depressed=0, latched=0, locked=0, group=0
     -AD01  24 XK_q
+        surface key released: 16
     ");
 
     // Ctrl+Alt_L is a modifier-only bind: its whole key consists of modifiers, so releasing the
@@ -1085,6 +1429,76 @@ fn generic_modifier_press_release() {
         surface modifiers: depressed=4, latched=0, locked=0, group=0
     -LCTL  37 XK_Control_L
         surface key released: 29
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    ");
+}
+
+#[test]
+fn pass_through() {
+    // A normal press-only bind runs its action and forwards the key.
+    let c = "
+    binds {
+        Mod+Q pass-through=true { close-window; }
+    }
+    ";
+
+    assert_snapshot!(run(c, "+LWIN +LatQ -LatQ -LWIN"), @"
+    +LWIN 133 XK_Super_L
+        surface key pressed: 125
+        surface modifiers: depressed=64, latched=0, locked=0, group=0
+    +AD01  24 XK_q
+        niri test-action
+        surface key pressed: 16
+    -AD01  24 XK_q
+        surface key released: 16
+    -LWIN 133 XK_Super_L
+        surface key released: 125
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    ");
+
+    // A modifier-only press-and-release bind runs both actions and forwards the key.
+    let c = "
+    binds {
+        Mod pass-through=true {
+            press { close-window; }
+            release { center-column; }
+        }
+    }
+    ";
+
+    assert_snapshot!(run(c, "+LWIN -LWIN"), @"
+    +LWIN 133 XK_Super_L
+        niri test-action
+        surface key pressed: 125
+        surface modifiers: depressed=64, latched=0, locked=0, group=0
+    -LWIN 133 XK_Super_L
+        niri test-action
+        surface key released: 125
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    ");
+
+    // A bind on cooldown does not run its action, but still forwards the key.
+    let c = "
+    binds {
+        Mod+Q pass-through=true cooldown-ms=1000 { close-window; }
+    }
+    ";
+
+    assert_snapshot!(run(c, "+LWIN +LatQ -LatQ +LatQ -LatQ -LWIN"), @"
+    +LWIN 133 XK_Super_L
+        surface key pressed: 125
+        surface modifiers: depressed=64, latched=0, locked=0, group=0
+    +AD01  24 XK_q
+        niri test-action
+        surface key pressed: 16
+    -AD01  24 XK_q
+        surface key released: 16
+    +AD01  24 XK_q
+        surface key pressed: 16
+    -AD01  24 XK_q
+        surface key released: 16
+    -LWIN 133 XK_Super_L
+        surface key released: 125
         surface modifiers: depressed=0, latched=0, locked=0, group=0
     ");
 }
@@ -1459,8 +1873,10 @@ fn release_binds_run_after_the_inhibitor_is_gone() {
         surface key pressed: 125
         surface modifiers: depressed=64, latched=0, locked=0, group=0
     +AD01  24 XK_q
+        surface key pressed: 16
     -AD01  24 XK_q
         niri test-action
+        surface key released: 16
     -LWIN 133 XK_Super_L
         surface key released: 125
         surface modifiers: depressed=0, latched=0, locked=0, group=0
@@ -1503,6 +1919,7 @@ fn activating_the_inhibitor_keeps_an_armed_release_bind() {
     assert_snapshot!(run_f(&mut f, id, &surface, "-LatQ -LWIN"), @"
     -AD01  24 XK_q
         niri test-action
+        surface key released: 16
     -LWIN 133 XK_Super_L
         surface key released: 125
         surface modifiers: depressed=0, latched=0, locked=0, group=0
@@ -1924,7 +2341,8 @@ fn vt_switch_runs_release_actions_of_held_binds() {
     assert_eq!(f.niri().test_action_count, 2);
 
     // The VT switch runs both release actions.
-    f.niri_state().do_action(Action::ChangeVt(1), false);
+    f.niri_state()
+        .do_action(Action::ChangeVt(1), false, InputTime::now());
     assert_eq!(f.niri().test_action_count, 4);
 
     // If the releases arrive anyway, they run nothing.
@@ -2063,4 +2481,338 @@ fn redundant_modifier_binds() {
         run("binds { Alt+Q { release { close-window; }; }; }", input),
         run("binds { Alt+Alt+Q { release { close-window; }; }; }", input)
     );
+}
+
+fn run_hotkeys<T>(config: &str, bind: impl FnOnce(&State) -> T, input: &str) -> String {
+    let (mut f, id, surface) = set_up(config);
+
+    // Keep the hotkeys bound until the end.
+    let _hotkeys = bind(&f.client(id).state);
+    f.roundtrip(id);
+
+    run_f(&mut f, id, &surface, input)
+}
+
+fn run_hotkey(keysym: u32, modifiers: HotkeyModifiers, input: &str) -> String {
+    run_hotkeys("", |state| state.bind_key_hotkey(keysym, modifiers), input)
+}
+
+#[test]
+fn hotkey_key() {
+    // A regular key consumes its press and release.
+    assert_snapshot!(run_hotkey(KEY_q, HotkeyModifiers::Super, "+LWIN +LatQ -LatQ -LWIN"), @"
+        hotkey bound
+    +LWIN 133 XK_Super_L
+        surface key pressed: 125
+        surface modifiers: depressed=64, latched=0, locked=0, group=0
+    +AD01  24 XK_q
+        hotkey triggered
+    -AD01  24 XK_q
+        hotkey released
+    -LWIN 133 XK_Super_L
+        surface key released: 125
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    ");
+}
+
+#[test]
+fn hotkey_modifier_tap() {
+    // A tap fires on release and isn't consumed.
+    assert_snapshot!(run_hotkey(KEY_Super_L, HotkeyModifiers::empty(), "+LWIN -LWIN"), @"
+        hotkey bound
+    +LWIN 133 XK_Super_L
+        surface key pressed: 125
+        surface modifiers: depressed=64, latched=0, locked=0, group=0
+    -LWIN 133 XK_Super_L
+        hotkey triggered
+        hotkey released
+        surface key released: 125
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    ");
+
+    // Any other input in between cancels the tap.
+    assert_snapshot!(run_hotkey(KEY_Super_L, HotkeyModifiers::empty(), "+LWIN +LatQ -LatQ -LWIN"), @"
+        hotkey bound
+    +LWIN 133 XK_Super_L
+        surface key pressed: 125
+        surface modifiers: depressed=64, latched=0, locked=0, group=0
+    +AD01  24 XK_q
+        surface key pressed: 16
+    -AD01  24 XK_q
+        surface key released: 16
+    -LWIN 133 XK_Super_L
+        surface key released: 125
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    ");
+    assert_snapshot!(run_hotkey(KEY_Super_L, HotkeyModifiers::empty(), "+LWIN +MouseLeft -MouseLeft -LWIN"), @"
+        hotkey bound
+    +LWIN 133 XK_Super_L
+        surface key pressed: 125
+        surface modifiers: depressed=64, latched=0, locked=0, group=0
+    +MouseLeft
+    -MouseLeft
+    -LWIN 133 XK_Super_L
+        surface key released: 125
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    ");
+    assert_snapshot!(run_hotkey(KEY_Super_L, HotkeyModifiers::empty(), "+LWIN WheelScrollDown -LWIN"), @"
+        hotkey bound
+    +LWIN 133 XK_Super_L
+        surface key pressed: 125
+        surface modifiers: depressed=64, latched=0, locked=0, group=0
+    WheelScrollDown
+    -LWIN 133 XK_Super_L
+        surface key released: 125
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    ");
+
+    // The modifiers are matched exactly, as the state before the key press.
+    assert_snapshot!(run_hotkey(KEY_Super_L, HotkeyModifiers::empty(), "+LFSH +LWIN -LWIN -LFSH"), @"
+        hotkey bound
+    +LFSH  50 XK_Shift_L
+        surface key pressed: 42
+        surface modifiers: depressed=1, latched=0, locked=0, group=0
+    +LWIN 133 XK_Super_L
+        surface key pressed: 125
+        surface modifiers: depressed=65, latched=0, locked=0, group=0
+    -LWIN 133 XK_Super_L
+        surface key released: 125
+        surface modifiers: depressed=1, latched=0, locked=0, group=0
+    -LFSH  50 XK_Shift_L
+        surface key released: 42
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    ");
+    assert_snapshot!(run_hotkey(KEY_Shift_L, HotkeyModifiers::Ctrl, "+LFSH -LFSH +LCTL +LFSH -LFSH -LCTL"), @"
+        hotkey bound
+    +LFSH  50 XK_Shift_L
+        surface key pressed: 42
+        surface modifiers: depressed=1, latched=0, locked=0, group=0
+    -LFSH  50 XK_Shift_L
+        surface key released: 42
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    +LCTL  37 XK_Control_L
+        surface key pressed: 29
+        surface modifiers: depressed=4, latched=0, locked=0, group=0
+    +LFSH  50 XK_Shift_L
+        surface key pressed: 42
+        surface modifiers: depressed=5, latched=0, locked=0, group=0
+    -LFSH  50 XK_Shift_L
+        hotkey triggered
+        hotkey released
+        surface key released: 42
+        surface modifiers: depressed=4, latched=0, locked=0, group=0
+    -LCTL  37 XK_Control_L
+        surface key released: 29
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    ");
+
+    // Like release binds, only presses cancel the tap.
+    assert_snapshot!(run_hotkey(KEY_Shift_L, HotkeyModifiers::Ctrl, "+LCTL +LFSH -LCTL -LFSH"), @"
+        hotkey bound
+    +LCTL  37 XK_Control_L
+        surface key pressed: 29
+        surface modifiers: depressed=4, latched=0, locked=0, group=0
+    +LFSH  50 XK_Shift_L
+        surface key pressed: 42
+        surface modifiers: depressed=5, latched=0, locked=0, group=0
+    -LCTL  37 XK_Control_L
+        surface key released: 29
+        surface modifiers: depressed=1, latched=0, locked=0, group=0
+    -LFSH  50 XK_Shift_L
+        hotkey triggered
+        hotkey released
+        surface key released: 42
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    ");
+}
+
+#[test]
+fn hotkey_button() {
+    // A button fires with its exact modifiers only.
+    let bind = |state: &State| state.bind_button_hotkey(0x110, HotkeyModifiers::Super);
+    assert_snapshot!(run_hotkeys("", bind, "+LWIN +MouseLeft -MouseLeft -LWIN +MouseLeft -MouseLeft"), @"
+        hotkey bound
+    +LWIN 133 XK_Super_L
+        surface key pressed: 125
+        surface modifiers: depressed=64, latched=0, locked=0, group=0
+    +MouseLeft
+        hotkey triggered
+    -MouseLeft
+        hotkey released
+    -LWIN 133 XK_Super_L
+        surface key released: 125
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    +MouseLeft
+    -MouseLeft
+    ");
+
+    // Every button needs a modifier.
+    let bind = |state: &State| state.bind_button_hotkey(0x113, HotkeyModifiers::empty());
+    assert_snapshot!(run_hotkeys("", bind, "+MouseBack -MouseBack"), @"
+        hotkey denied: Ctrl, Alt or Super is required for mouse buttons
+    +MouseBack
+    -MouseBack
+    ");
+}
+
+#[test]
+fn hotkey_keypad() {
+    // Num Lock doesn't affect the match.
+    assert_snapshot!(run_hotkey(KEY_KP_1, HotkeyModifiers::empty(), "+KP1 -KP1 +NMLK -NMLK +KP1 -KP1"), @"
+        hotkey bound
+    +KP1  87 XK_KP_End
+        hotkey triggered
+    -KP1  87 XK_KP_End
+        hotkey released
+    +NMLK  77 XK_Num_Lock
+        surface key pressed: 69
+        surface modifiers: depressed=16, latched=0, locked=16, group=0
+    -NMLK  77 XK_Num_Lock
+        surface key released: 69
+        surface modifiers: depressed=0, latched=0, locked=16, group=0
+    +KP1  87 XK_KP_1
+        hotkey triggered
+    -KP1  87 XK_KP_1
+        hotkey released
+    ");
+}
+
+#[test]
+fn hotkey_shared_trigger() {
+    // Every hotkey bound to the trigger fires.
+    let bind = |state: &State| {
+        [
+            state.bind_key_hotkey(KEY_q, HotkeyModifiers::Super),
+            state.bind_key_hotkey(KEY_q, HotkeyModifiers::Super),
+        ]
+    };
+    assert_snapshot!(run_hotkeys("", bind, "+LWIN +LatQ -LWIN -LatQ"), @"
+        hotkey bound
+        hotkey bound
+    +LWIN 133 XK_Super_L
+        surface key pressed: 125
+        surface modifiers: depressed=64, latched=0, locked=0, group=0
+    +AD01  24 XK_q
+        hotkey triggered
+        hotkey triggered
+    -LWIN 133 XK_Super_L
+        surface key released: 125
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    -AD01  24 XK_q
+        hotkey released
+        hotkey released
+    ");
+}
+
+#[test]
+fn hotkey_denied_by_config_bind() {
+    let bind = |state: &State| state.bind_key_hotkey(KEY_q, HotkeyModifiers::Super);
+    assert_snapshot!(run_hotkeys("binds { Mod+Q { close-window; }; }", bind, "+LWIN +LatQ -LatQ -LWIN"), @"
+        hotkey denied: This shortcut is already bound by niri
+    +LWIN 133 XK_Super_L
+        surface key pressed: 125
+        surface modifiers: depressed=64, latched=0, locked=0, group=0
+    +AD01  24 XK_q
+        niri test-action
+    -AD01  24 XK_q
+    -LWIN 133 XK_Super_L
+        surface key released: 125
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    ");
+
+    let bind = |state: &State| state.bind_key_hotkey(KEY_Super_L, HotkeyModifiers::empty());
+    assert_snapshot!(run_hotkeys("binds { Mod { release { close-window; }; }; }", bind, "+LWIN -LWIN"), @"
+        hotkey denied: This shortcut is already bound by niri
+    +LWIN 133 XK_Super_L
+        surface key pressed: 125
+        surface modifiers: depressed=64, latched=0, locked=0, group=0
+    -LWIN 133 XK_Super_L
+        niri test-action
+        surface key released: 125
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    ");
+
+    let bind = |state: &State| state.bind_button_hotkey(0x110, HotkeyModifiers::Super);
+    assert_snapshot!(run_hotkeys("binds { Mod+MouseLeft { close-window; }; }", bind, ""), @"
+    hotkey denied: This shortcut is already bound by niri
+    ");
+}
+
+#[test]
+fn hotkey_revoked_by_config_reload() {
+    let (mut f, id, surface) = set_up("");
+    let _hotkey = f
+        .client(id)
+        .state
+        .bind_key_hotkey(KEY_q, HotkeyModifiers::Super);
+    f.roundtrip(id);
+
+    let mut reload = |config: &str| {
+        let config = Config::parse_mem(config).unwrap();
+        f.niri_state().reload_config(Ok(config));
+    };
+    reload("binds { Mod+Q { close-window; }; }");
+    // The hotkey doesn't come back when the config stops binding its trigger.
+    reload("");
+    f.roundtrip(id);
+
+    assert_snapshot!(run_f(&mut f, id, &surface, "+LWIN +LatQ -LatQ -LWIN"), @"
+        hotkey bound
+        hotkey revoked: This shortcut is now bound by niri
+    +LWIN 133 XK_Super_L
+        surface key pressed: 125
+        surface modifiers: depressed=64, latched=0, locked=0, group=0
+    +AD01  24 XK_q
+        surface key pressed: 16
+    -AD01  24 XK_q
+        surface key released: 16
+    -LWIN 133 XK_Super_L
+        surface key released: 125
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    ");
+}
+
+#[test]
+fn hotkey_recommit_while_held() {
+    let (mut f, id, surface) = set_up("");
+    let hotkey = f
+        .client(id)
+        .state
+        .bind_key_hotkey(KEY_q, HotkeyModifiers::Super);
+    f.roundtrip(id);
+
+    let mut output = run_f(&mut f, id, &surface, "+LWIN +LatQ");
+
+    hotkey.set_key_trigger(KEY_w, HotkeyModifiers::Super);
+    hotkey.commit();
+    f.roundtrip(id);
+
+    // Pressed binds must not lose release events.
+    output.push_str(&run_f(
+        &mut f,
+        id,
+        &surface,
+        "+LatW -LatW -LatQ +LatW -LatW -LWIN",
+    ));
+
+    assert_snapshot!(output, @"
+        hotkey bound
+    +LWIN 133 XK_Super_L
+        surface key pressed: 125
+        surface modifiers: depressed=64, latched=0, locked=0, group=0
+    +AD01  24 XK_q
+        hotkey triggered
+        hotkey bound
+    +AD02  25 XK_w
+    -AD02  25 XK_w
+    -AD01  24 XK_q
+        hotkey released
+    +AD02  25 XK_w
+        hotkey triggered
+    -AD02  25 XK_w
+        hotkey released
+    -LWIN 133 XK_Super_L
+        surface key released: 125
+        surface modifiers: depressed=0, latched=0, locked=0, group=0
+    ");
 }

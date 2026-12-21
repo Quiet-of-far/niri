@@ -18,6 +18,7 @@ mod grid_input;
 mod grid_scroll;
 mod layer_shell;
 mod pick_color;
+mod pointer_warping;
 mod remove_output;
 mod transactions;
 mod virtual_pointer;
