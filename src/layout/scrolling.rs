@@ -1942,6 +1942,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
         if self.active_column_idx != idx {
             self.active_column_idx = idx;
+            self.view_offset_before_full_width = None;
         }
 
         self.activate_prev_column_on_removal = None;
@@ -2382,6 +2383,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             // Clear flags since the active window changed.
             self.activate_prev_column_on_removal = None;
             self.view_offset_to_restore = None;
+            self.view_offset_before_full_width = None;
         }
     }
 

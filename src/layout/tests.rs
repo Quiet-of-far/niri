@@ -10000,6 +10000,71 @@ fn removing_rightmost_column_preserves_centering_mode() {
     }
 }
 
+#[test]
+fn unmaximizing_column_ignores_the_offset_of_another_column() {
+    // Leave the maximized window 2 for window 1, by moving it away or by selecting the other window
+    // in the grid. Window 2 starts out on the left, then on the right side of the screen, so that
+    // the place it came from is a different one from where window 1 is.
+    for (first, leave) in [
+        (
+            [Op::FocusColumnLast, Op::FocusColumnLeft],
+            vec![Op::MoveColumnLeft { focus: false }],
+        ),
+        (
+            [Op::FocusColumnFirst, Op::FocusColumnRight],
+            vec![
+                Op::ToggleGridOverview,
+                Op::FocusColumnLeft,
+                Op::ToggleGridOverview,
+            ],
+        ),
+    ] {
+        let mut layout = check_ops([
+            Op::AddOutput(1),
+            Op::AddWindow {
+                params: TestWindowParams::new(1),
+            },
+            Op::Communicate(1),
+            Op::AddWindow {
+                params: TestWindowParams::new(2),
+            },
+            Op::Communicate(2),
+            Op::AddWindow {
+                params: TestWindowParams::new(3),
+            },
+            Op::Communicate(3),
+            Op::CompleteAnimations,
+        ]);
+        check_ops_on_layout(&mut layout, first);
+        check_ops_on_layout(
+            &mut layout,
+            [
+                Op::CompleteAnimations,
+                Op::MaximizeColumn,
+                Op::Communicate(2),
+                Op::CompleteAnimations,
+            ],
+        );
+        check_ops_on_layout(&mut layout, leave.clone());
+        check_ops_on_layout(&mut layout, [Op::CompleteAnimations]);
+        assert_eq!(layout.focus().map(|window| *window.id()), Some(1));
+
+        // Toggling full width puts window 1 back where it was.
+        let before = window_render_pos(&layout, 1);
+        for _ in 0..2 {
+            check_ops_on_layout(
+                &mut layout,
+                [
+                    Op::MaximizeColumn,
+                    Op::Communicate(1),
+                    Op::CompleteAnimations,
+                ],
+            );
+        }
+        assert_eq!(window_render_pos(&layout, 1), before, "{leave:?}");
+    }
+}
+
 /// Closes, minimizes or moves away `window` in a strip of `count` columns, some of them minimized,
 /// and checks that the focus and the view go where they go without the minimized ones.
 ///
