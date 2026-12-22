@@ -93,12 +93,23 @@ window-rule {
 
 ### Setting up an AI agent
 
-`resources/agent/skill` in the source tree has instructions for AI agents, in Chinese, with two helper scripts: `agent-ui` lists the controls of a window through its accessibility tree, and `agent-firefox` starts a Firefox with a copy of your logins.
+`niri msg agent guide` explains how to use the commands together.
+It's part of the niri binary, so it always matches the version you have installed.
+
+An AI agent has to know that the command exists.
+Either tell it to run `niri msg agent guide` first, or install the short skill in `resources/agent/skill` of the source tree, which does so and adds some rules, like asking before it uses your mouse and keyboard.
 For Claude Code, link the directory to where it looks for skills:
 
 ```sh
 ln -s ~/source/rs/niri/resources/agent/skill ~/.claude/skills/niri-agent
 ```
+
+Two of the commands need Python 3.11 or newer:
+
+- `niri msg agent ui --id 7` lists the controls of a window and where to click them, from its accessibility tree.
+  It needs PyGObject and AT-SPI (`python-gobject` and `at-spi2-core` on Arch).
+- `niri msg agent firefox https://example.com` launches a separate Firefox on the agent seat, with a copy of your current logins.
+  It needs rsync.
 
 ### Security
 
