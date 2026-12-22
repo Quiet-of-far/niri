@@ -874,7 +874,13 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
     pub fn is_centering_focused_column(&self) -> bool {
         self.options.layout.center_focused_column == CenterFocusedColumn::Always
-            || (self.options.layout.always_center_single_column && self.columns.len() <= 1)
+            || (self.options.layout.always_center_single_column
+                && self
+                    .columns
+                    .iter()
+                    .filter(|col| col.has_visible_tiles())
+                    .count()
+                    <= 1)
     }
 
     fn compute_new_view_offset_fit(

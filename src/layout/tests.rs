@@ -12989,3 +12989,45 @@ fn restored_window_is_fully_on_screen() {
     );
     assert_eq!(window_render_pos(&layout, 1).x, 716.);
 }
+
+#[test]
+fn single_column_stays_centered_next_to_a_minimized_window() {
+    let mut options = window_sized_options();
+    options.layout.always_center_single_column = true;
+    let mut layout = check_ops_with_options(
+        options,
+        [
+            Op::AddOutput(1),
+            Op::AddWindow {
+                params: TestWindowParams::new(1),
+            },
+            Op::CompleteAnimations,
+        ],
+    );
+    let centered = window_render_pos(&layout, 1).x;
+    assert_eq!(centered, 590.);
+
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::AddWindow {
+                params: TestWindowParams::new(2),
+            },
+            Op::MinimizeWindow(2),
+            Op::CompleteAnimations,
+        ],
+    );
+    assert_eq!(window_render_pos(&layout, 1).x, centered);
+
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::AddWindow {
+                params: TestWindowParams::new(3),
+            },
+            Op::CloseWindow(3),
+            Op::CompleteAnimations,
+        ],
+    );
+    assert_eq!(window_render_pos(&layout, 1).x, centered);
+}
