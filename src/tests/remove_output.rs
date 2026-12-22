@@ -14,6 +14,7 @@ use crate::input::move_grab::MoveGrab;
 use crate::input::resize_grab::ResizeGrab;
 use crate::input::AnyStartData;
 use crate::niri::RedrawState;
+use crate::protocols::ext_workspace::ExtWorkspaceHandler;
 use crate::tests::client::LayerConfigureProps;
 
 const BTN_LEFT: u32 = 0x110;
@@ -520,4 +521,20 @@ fn moving_the_magnifier_by_bind_survives_a_removed_output() {
     f.niri().move_magnifier_center(1., 0.);
     let center = f.niri().magnifier_center.borrow().clone().unwrap();
     assert_eq!(center.0, f.niri_output(1));
+}
+
+#[test]
+fn assigning_a_workspace_to_a_removed_output_does_nothing() {
+    let (mut f, id) = set_up(Config::default());
+    add_window(&mut f, id);
+    let ws = f.niri().layout.active_workspace().unwrap().id();
+
+    // A client can commit its ext-workspace request after the output is gone.
+    let removed = f.niri_output(1);
+    remove_output(&mut f, 1);
+    f.niri_state().assign_workspace(ws, removed);
+
+    let ws = f.niri().layout.active_workspace().unwrap();
+    assert_eq!(ws.windows().count(), 1);
+    assert_eq!(ws.current_output().unwrap().name(), "headless-2");
 }
