@@ -13099,3 +13099,24 @@ fn center_on_overflow_leaves_the_view_when_closing_next_to_a_minimized_window() 
     assert_eq!(run(false), 190.);
     assert_eq!(run(true), 190.);
 }
+
+#[test]
+fn window_opens_focused_with_a_fullscreen_one_minimized() {
+    let mut floating = TestWindowParams::new(2);
+    floating.is_floating = true;
+    let layout = check_ops([
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::FullscreenWindow(1),
+        Op::Communicate(1),
+        Op::MinimizeWindow(1),
+        Op::AddWindow { params: floating },
+        Op::FocusWindow(2),
+        Op::AddWindow {
+            params: TestWindowParams::new(3),
+        },
+    ]);
+    assert_eq!(layout.focus().map(|window| *window.id()), Some(3));
+}

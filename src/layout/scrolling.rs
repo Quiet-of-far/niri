@@ -770,8 +770,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             return false;
         }
 
+        // With every window minimized, the active column is a placeholder.
         let col = &self.columns[self.active_column_idx];
-        col.pending_sizing_mode().is_fullscreen()
+        col.has_visible_tiles() && col.pending_sizing_mode().is_fullscreen()
     }
 
     pub fn deactivate_fullscreen(&mut self) {
