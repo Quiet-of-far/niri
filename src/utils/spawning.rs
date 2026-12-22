@@ -330,6 +330,13 @@ pub fn run_spawnserver() -> anyhow::Result<()> {
 fn prepare_spawnserver() -> Option<async_process::Child> {
     let _span = tracy_client::span!();
 
+    // Only niri's main() knows how to be a spawnserver. A test binary takes the arguments below as
+    // test name filters: with a limit of 0 it runs every test with a 0 in its name, and each of
+    // those that creates a niri state starts yet another copy.
+    if cfg!(test) {
+        return None;
+    }
+
     let mut spawnserver = if std::fs::exists("/proc/self/exe").map_err(|_| ()) == Ok(true) {
         std::process::Command::new("/proc/self/exe")
     } else {
@@ -520,5 +527,15 @@ mod systemd {
             .context("could not start a scope")?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spawnserver_does_not_start_in_tests() {
+        assert!(prepare_spawnserver().is_none());
     }
 }
