@@ -932,6 +932,23 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn remove_output(&mut self, output: &Output) {
+        // A window that's being dragged is on no workspace, so it doesn't move along with the
+        // workspaces below.
+        let dragged = self
+            .interactive_move
+            .as_ref()
+            .and_then(|state| state.moving())
+            .filter(|move_| move_.output == *output)
+            .map(|move_| move_.tile.window().id().clone());
+
+        if let Some(window) = &dragged {
+            // There will be nothing left to drag over, so the window lands where it is. This way
+            // it's back in this place when an output connects.
+            if self.monitors().all(|mon| mon.output == *output) {
+                self.interactive_move_end(window);
+            }
+        }
+
         self.monitor_set = match mem::take(&mut self.monitor_set) {
             MonitorSet::Normal {
                 mut monitors,
@@ -996,6 +1013,13 @@ impl<W: LayoutElement> Layout<W> {
             MonitorSet::NoOutputs { .. } => {
                 panic!("tried to remove output when there were already none")
             }
+        };
+
+        if let (Some(window), Some(output)) = (dragged, self.active_output().cloned()) {
+            // The drag goes on over this output. We don't know where the pointer is now, so keep
+            // the window in the middle, where it's in view, until the next pointer motion.
+            let center = output_size(&output).downscale(2.).to_point();
+            self.interactive_move_update(&window, Point::default(), output, center);
         }
     }
 
@@ -3254,6 +3278,11 @@ impl<W: LayoutElement> Layout<W> {
                     move_win_id = Some(window_id.clone());
                 }
                 InteractiveMoveState::Moving(move_) => {
+                    assert!(
+                        self.monitors().any(|mon| mon.output == move_.output),
+                        "interactively moved window must be on an existing output"
+                    );
+
                     assert_eq!(self.clock, move_.tile.clock);
                     if move_.is_floating {
                         assert!(

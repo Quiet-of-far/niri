@@ -4366,6 +4366,9 @@ impl Niri {
         self.stop_casts_for_target(CastTarget::output(output));
         self.screencopy_state.remove_output(output);
 
+        // A window that was being dragged over this output is on another one now.
+        self.queue_redraw_all();
+
         // Disable the output global and remove some time later to give the clients some time to
         // process it.
         let global = state.global;

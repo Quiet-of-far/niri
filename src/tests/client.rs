@@ -115,6 +115,8 @@ pub struct Seat {
 
 #[derive(Debug)]
 pub struct Surface {
+    /// Outputs that the surface entered and didn't leave.
+    pub outputs: Vec<WlOutput>,
     pub keyboard_events_received: Vec<KeyboardEvent>,
     pub keyboard_events_looked_at: usize,
 }
@@ -370,6 +372,7 @@ impl State {
         self.surfaces.insert(
             surface.clone(),
             Surface {
+                outputs: Vec::new(),
                 keyboard_events_received: Vec::new(),
                 keyboard_events_looked_at: 0,
             },
@@ -951,16 +954,26 @@ wayland_client::delegate_noop!(State: ZwlrVirtualPointerV1);
 
 impl Dispatch<WlSurface, ()> for State {
     fn event(
-        _state: &mut Self,
-        _proxy: &WlSurface,
+        state: &mut Self,
+        surface: &WlSurface,
         event: <WlSurface as wayland_client::Proxy>::Event,
         _data: &(),
         _conn: &Connection,
         _qhandle: &QueueHandle<Self>,
     ) {
         match event {
-            wl_surface::Event::Enter { .. } => (),
-            wl_surface::Event::Leave { .. } => (),
+            wl_surface::Event::Enter { output } => {
+                state
+                    .surfaces
+                    .get_mut(surface)
+                    .unwrap()
+                    .outputs
+                    .push(output);
+            }
+            wl_surface::Event::Leave { output } => {
+                let outputs = &mut state.surfaces.get_mut(surface).unwrap().outputs;
+                outputs.retain(|entered| *entered != output);
+            }
             wl_surface::Event::PreferredBufferScale { .. } => (),
             wl_surface::Event::PreferredBufferTransform { .. } => (),
             _ => unreachable!(),

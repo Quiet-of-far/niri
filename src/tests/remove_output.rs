@@ -1,14 +1,19 @@
 use client::ClientId;
 use niri_config::Config;
-use smithay::backend::input::KeyState;
+use smithay::backend::input::{InputTime, KeyState};
+use smithay::input::touch::{DownEvent, GrabStartData, MotionEvent, UpEvent};
+use smithay::output::Output;
 use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
-use smithay::utils::{Logical, Point};
+use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 use wayland_client::protocol::wl_pointer::ButtonState;
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::grid_input::press_key;
 use super::*;
+use crate::input::move_grab::MoveGrab;
 use crate::input::resize_grab::ResizeGrab;
+use crate::input::AnyStartData;
+use crate::niri::RedrawState;
 use crate::tests::client::LayerConfigureProps;
 
 const BTN_LEFT: u32 = 0x110;
@@ -99,6 +104,36 @@ fn grab_active_window(
     f.niri_state().move_cursor(start + Point::from(delta));
     f.double_roundtrip(id);
     start
+}
+
+fn drag_active_window(f: &mut Fixture, id: ClientId) {
+    // Far enough for a tiled window to come out of its column.
+    grab_active_window(f, id, BTN_LEFT, (0., 0.), (10., 300.));
+    assert!(f.niri().layout.interactive_move_is_moving());
+}
+
+// The outputs that the layout gives for the windows, the dragged one first.
+fn layout_outputs(f: &mut Fixture) -> Vec<Option<String>> {
+    let mut names = Vec::new();
+    f.niri().layout.with_windows(|_, output, _, _| {
+        names.push(output.map(Output::name));
+    });
+    names
+}
+
+// The outputs that the client knows its surface to be on.
+fn client_outputs(f: &mut Fixture, id: ClientId, surface: &WlSurface) -> Vec<String> {
+    let state = &f.client(id).state;
+    let outputs = &state.surfaces[surface].outputs;
+    outputs.iter().map(|o| state.outputs[o].clone()).collect()
+}
+
+// Whether the active workspace shows the active window and no other one.
+fn active_workspace_has_only_the_active_window(f: &mut Fixture) -> bool {
+    let layout = &f.niri().layout;
+    let ws = layout.active_workspace().unwrap();
+    ws.windows().count() == 1
+        && ws.active_window().map(|win| win.id()) == layout.focus().map(|win| win.id())
 }
 
 #[test]
@@ -246,4 +281,195 @@ fn pressed_layer_surface_can_draw_after_its_output_is_gone() {
     move_to(&mut f, id, 1, (300., 500.));
     button(&mut f, id, BTN_LEFT, ButtonState::Released);
     assert!(!pointer.is_grabbed());
+}
+
+#[test]
+fn dragged_window_goes_to_the_remaining_output() {
+    let (mut f, id) = set_up(Config::default());
+    let surface = add_window(&mut f, id);
+    drag_active_window(&mut f, id);
+    assert_eq!(client_outputs(&mut f, id, &surface), ["headless-2"]);
+
+    remove_output(&mut f, 2);
+    assert_eq!(layout_outputs(&mut f), [Some(String::from("headless-1"))]);
+    draw(&mut f, id, &surface);
+    assert_eq!(client_outputs(&mut f, id, &surface), ["headless-1"]);
+
+    // The window is still in hand.
+    move_to(&mut f, id, 1, (300., 500.));
+    assert!(f.niri().layout.interactive_move_is_moving());
+    button(&mut f, id, BTN_LEFT, ButtonState::Released);
+    assert!(!f.niri().layout.interactive_move_is_moving());
+    assert!(active_workspace_has_only_the_active_window(&mut f));
+    assert_eq!(client_outputs(&mut f, id, &surface), ["headless-1"]);
+}
+
+#[test]
+fn dragged_window_lands_in_view_without_another_motion() {
+    let (mut f, id) = set_up(Config::default());
+
+    // On the remaining output, look at the empty workspace below a window.
+    f.niri_focus_output(1);
+    add_window(&mut f, id);
+    f.niri().layout.switch_workspace_down(false);
+    f.niri_complete_animations();
+
+    f.niri_focus_output(2);
+    add_window(&mut f, id);
+    drag_active_window(&mut f, id);
+
+    remove_output(&mut f, 2);
+    button(&mut f, id, BTN_LEFT, ButtonState::Released);
+
+    let output = f.niri_output(1);
+    let layout = &f.niri().layout;
+    let monitor = layout.monitor_for_output(&output).unwrap();
+    assert_eq!(monitor.active_workspace_idx(), 1);
+    assert!(active_workspace_has_only_the_active_window(&mut f));
+}
+
+#[test]
+fn dragged_window_lands_when_the_last_output_is_gone() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    let surface = add_window(&mut f, id);
+    drag_active_window(&mut f, id);
+
+    remove_output(&mut f, 1);
+    assert!(!f.niri().layout.interactive_move_is_moving());
+    assert_eq!(layout_outputs(&mut f), [None]);
+    draw(&mut f, id, &surface);
+    assert_eq!(client_outputs(&mut f, id, &surface), [""; 0]);
+
+    // The window comes back with its workspace, and stays there while the button is still down.
+    f.add_output(1, (1920, 1080));
+    draw(&mut f, id, &surface);
+    move_to(&mut f, id, 1, (300., 500.));
+    button(&mut f, id, BTN_LEFT, ButtonState::Released);
+    draw(&mut f, id, &surface);
+    assert!(active_workspace_has_only_the_active_window(&mut f));
+    assert_eq!(client_outputs(&mut f, id, &surface), ["headless-1"]);
+}
+
+#[test]
+fn floating_window_keeps_its_place_when_the_last_output_is_gone() {
+    let mut f = Fixture::new();
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    add_window(&mut f, id);
+    f.niri().layout.toggle_window_floating(None);
+    f.niri_complete_animations();
+    let before = active_window_center(&mut f);
+    drag_active_window(&mut f, id);
+    f.niri_complete_animations();
+
+    remove_output(&mut f, 1);
+    f.add_output(1, (1920, 1080));
+    f.niri_complete_animations();
+    let moved = active_window_center(&mut f) - before;
+    assert_eq!((moved.x.round(), moved.y.round()), (10., 300.));
+}
+
+#[test]
+fn dragged_window_follows_to_an_output_that_comes_back() {
+    let (mut f, id) = set_up(Config::default());
+    let surface = add_window(&mut f, id);
+    drag_active_window(&mut f, id);
+
+    remove_output(&mut f, 2);
+    draw(&mut f, id, &surface);
+    f.add_output(2, (1280, 720));
+    draw(&mut f, id, &surface);
+
+    move_to(&mut f, id, 2, (300., 500.));
+    assert_eq!(layout_outputs(&mut f), [Some(String::from("headless-2"))]);
+    draw(&mut f, id, &surface);
+    button(&mut f, id, BTN_LEFT, ButtonState::Released);
+
+    let output = f.niri_output(2);
+    assert_eq!(f.niri().layout.active_output(), Some(&output));
+    assert!(active_workspace_has_only_the_active_window(&mut f));
+    assert_eq!(client_outputs(&mut f, id, &surface), ["headless-2"]);
+}
+
+#[test]
+fn removing_another_output_leaves_the_drag_alone() {
+    let (mut f, id) = set_up(Config::default());
+    f.niri_focus_output(1);
+    let surface = add_window(&mut f, id);
+    drag_active_window(&mut f, id);
+
+    remove_output(&mut f, 2);
+    draw(&mut f, id, &surface);
+    assert!(f.niri().layout.interactive_move_is_moving());
+    assert_eq!(layout_outputs(&mut f), [Some(String::from("headless-1"))]);
+
+    // The last output is a different one than the one that the drag started with.
+    f.add_output(2, (1280, 720));
+    remove_output(&mut f, 1);
+    draw(&mut f, id, &surface);
+    assert!(f.niri().layout.interactive_move_is_moving());
+    assert_eq!(layout_outputs(&mut f), [Some(String::from("headless-2"))]);
+}
+
+#[test]
+fn touch_drag_survives_a_removed_output() {
+    let (mut f, id) = set_up(Config::default());
+    let surface = add_window(&mut f, id);
+    let location = active_window_center(&mut f);
+    let window = f.niri().layout.focus().unwrap().window.clone();
+
+    let touch = f.niri().seat.add_touch();
+    let slot = Some(1).into();
+    let serial = SERIAL_COUNTER.next_serial();
+    let time = InputTime::from_micros(1);
+    let motion = |location| MotionEvent {
+        slot,
+        location,
+        time,
+    };
+    let state = f.niri_state();
+    let start_data = AnyStartData::Touch(GrabStartData {
+        focus: None,
+        slot,
+        location,
+    });
+    let grab = MoveGrab::new(state, start_data, window, false, None).unwrap();
+    touch.down(
+        state,
+        None,
+        &DownEvent {
+            slot,
+            location,
+            serial,
+            time,
+        },
+    );
+    touch.set_grab(state, grab, serial);
+    touch.motion(state, None, &motion(location + Point::from((10., 300.))));
+    touch.frame(state);
+    assert!(f.niri().layout.interactive_move_is_moving());
+    f.double_roundtrip(id);
+
+    let remaining = f.niri_output(1);
+    let is_redraw_queued = |f: &mut Fixture| {
+        let state = &f.niri().output_state[&remaining];
+        matches!(state.redraw_state, RedrawState::Queued)
+    };
+    assert!(!is_redraw_queued(&mut f));
+    remove_output(&mut f, 2);
+    // No pointer motion is there to redraw the output that shows the window now.
+    assert!(is_redraw_queued(&mut f));
+    draw(&mut f, id, &surface);
+
+    let state = f.niri_state();
+    touch.motion(state, None, &motion(Point::from((300., 500.))));
+    touch.frame(state);
+    assert!(state.niri.layout.interactive_move_is_moving());
+    touch.up(state, &UpEvent { slot, serial, time });
+    touch.frame(state);
+    assert!(!state.niri.layout.interactive_move_is_moving());
+    draw(&mut f, id, &surface);
+    assert!(active_workspace_has_only_the_active_window(&mut f));
 }
