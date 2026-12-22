@@ -12962,6 +12962,34 @@ fn centered_window_comes_back_where_it_was_minimized() {
 }
 
 #[test]
+fn restored_window_ignores_its_old_place_next_to_a_shown_one() {
+    // Window 1 was in the middle and the last one shown when it was minimized, but by now there's
+    // window 2.
+    let layout = check_ops_with_options(
+        window_sized_options(),
+        [
+            Op::AddOutput(1),
+            Op::AddWindow {
+                params: TestWindowParams::new(1),
+            },
+            Op::CenterColumn,
+            Op::CompleteAnimations,
+            Op::MinimizeWindow(1),
+            Op::AddWindow {
+                params: TestWindowParams::new(2),
+            },
+            Op::UnminimizeWindow(1),
+            Op::CompleteAnimations,
+        ],
+    );
+
+    // It gets the focus, and the view only scrolls as far as needed to show it.
+    assert_eq!(layout.focus().map(|win| *win.id()), Some(1));
+    assert_eq!(window_render_pos(&layout, 1).x, 16.);
+    assert_eq!(window_render_pos(&layout, 2).x, 132.);
+}
+
+#[test]
 fn restored_window_is_fully_on_screen() {
     // The place where the window was minimized is no longer in the working area.
     let layout = check_ops_with_options(
