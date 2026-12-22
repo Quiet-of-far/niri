@@ -6432,6 +6432,120 @@ fn grid_move_to_workspace_by_window_id_moves_it() {
     assert_eq!(layout.grid_focused_window_id(), Some(1));
 }
 
+/// Moves window 1, selected in the grid, to a new workspace while window `active` is active.
+fn check_grid_move_to_new_workspace(active: usize, column: bool, below: bool, focus: bool) {
+    let mut layout = three_column_grid_layout(active);
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::ToggleGridOverview,
+            Op::FocusColumnFirst,
+            Op::CompleteAnimations,
+        ],
+    );
+    assert_eq!(layout.grid_focused_window_id(), Some(1));
+    let source_ws_id = layout.active_workspace().unwrap().id();
+
+    if column {
+        layout.move_column_to_new_workspace(None, below, focus);
+    } else {
+        layout.move_to_new_workspace(None, below, focus);
+    }
+    layout.verify_invariants();
+
+    let context = format!("active: {active}, column: {column}, below: {below}, focus: {focus}");
+    let mon = layout.active_monitor_ref().unwrap();
+    let new_idx = if below { 1 } else { 0 };
+    let source_idx = 1 - new_idx;
+    assert_eq!(mon.workspaces[source_idx].id(), source_ws_id, "{context}");
+    let windows = ws_window_ids(mon);
+    assert_eq!(windows[new_idx], [1], "{context}");
+    assert_eq!(windows[source_idx], [2, 3], "{context}");
+    let active_idx = if focus { new_idx } else { source_idx };
+    assert_eq!(mon.active_workspace_idx, active_idx, "{context}");
+
+    // Both grids have a cell for each of their windows, and none for the one that left.
+    for (idx, cells) in [(new_idx, vec![1]), (source_idx, vec![2, 3])] {
+        layout.switch_workspace(idx, false);
+        assert_eq!(grid_cell_ids(&layout, "output1"), cells, "{context}");
+    }
+}
+
+#[test]
+fn grid_move_to_new_workspace_moves_the_selected_window() {
+    for active in [1, 3] {
+        for column in [false, true] {
+            for below in [false, true] {
+                for focus in [false, true] {
+                    check_grid_move_to_new_workspace(active, column, below, focus);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn grid_move_to_new_workspace_does_nothing_on_an_empty_workspace() {
+    for op in [
+        Op::MoveWindowToNewWorkspace {
+            ws_name: None,
+            ws_idx: None,
+            below: false,
+            focus: false,
+        },
+        Op::MoveColumnToNewWorkspace {
+            ws_name: None,
+            ws_idx: None,
+            below: false,
+            focus: false,
+        },
+    ] {
+        let mut layout = check_ops([
+            Op::AddOutput(1),
+            Op::AddWindow {
+                params: TestWindowParams::new(1),
+            },
+            // The workspace remembers the selected window after the grid is closed.
+            Op::ToggleGridOverview,
+            Op::ToggleGridOverview,
+            Op::MoveWindowToWorkspaceDown(false),
+            // Now it opens only on the other workspace.
+            Op::ToggleGridOverview,
+        ]);
+        assert!(layout.is_grid_overview_open());
+        assert!(!layout.active_workspace().unwrap().is_grid_overview_open());
+        let count = layout.workspaces().count();
+
+        check_ops_on_layout(&mut layout, [op]);
+        assert_eq!(layout.workspaces().count(), count);
+    }
+}
+
+#[test]
+fn grid_move_to_new_workspace_restores_a_minimized_window() {
+    // Like move-window-to-workspace. With every window minimized there is no active window, but
+    // the grid still has a selected one.
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::MinimizeWindow(1),
+    ]);
+    layout.move_to_new_workspace(None, true, true);
+    layout.verify_invariants();
+    let mon = layout.active_monitor_ref().unwrap();
+    assert_eq!(ws_window_ids(mon), [vec![1], vec![]]);
+
+    check_ops_on_layout(&mut layout, [Op::ToggleGridOverview]);
+    assert_eq!(layout.grid_focused_window_id(), Some(1));
+    layout.move_to_new_workspace(None, true, true);
+    layout.verify_invariants();
+    assert!(!layout.is_window_minimized(&1));
+    let mon = layout.active_monitor_ref().unwrap();
+    assert_eq!(ws_window_ids(mon)[mon.active_workspace_idx], [1]);
+}
+
 #[test]
 fn grid_reflows_when_a_window_goes_fullscreen_out_of_its_column() {
     let mut layout = check_ops([

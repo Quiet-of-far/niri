@@ -2759,8 +2759,7 @@ impl<W: LayoutElement> Layout<W> {
         } else {
             // This animates the window and the view the same way as move-window-to-workspace,
             // since the new workspace is a regular workspace by now.
-            let monitor = self.active_monitor().unwrap();
-            monitor.move_to_workspace(None, idx, activate);
+            self.move_to_workspace(None, idx, activate);
         }
     }
 
@@ -2781,8 +2780,7 @@ impl<W: LayoutElement> Layout<W> {
         if let Some(output) = output {
             self.move_column_to_output(&output, Some(idx), focus);
         } else {
-            let monitor = self.active_monitor().unwrap();
-            monitor.move_column_to_workspace(idx, focus);
+            self.move_column_to_workspace(idx, focus);
         }
     }
 
@@ -2800,6 +2798,19 @@ impl<W: LayoutElement> Layout<W> {
             return None;
         }
 
+        // Check this before adding a workspace so that we don't leave a stray empty one. With the
+        // grid open, the moves take the window that is selected there.
+        if self.grid_move_guard() {
+            let ws = self.active_workspace()?;
+            let id = ws.grid_focused_window_id()?;
+            // A workspace remembers its selection after its grid was closed.
+            if !ws.is_grid_overview_open() || !ws.has_window(&id) {
+                return None;
+            }
+        } else {
+            self.active_monitor_ref()?.active_window()?;
+        }
+
         let MonitorSet::Normal {
             monitors,
             active_monitor_idx,
@@ -2808,9 +2819,6 @@ impl<W: LayoutElement> Layout<W> {
         else {
             return None;
         };
-
-        // Check this before adding a workspace so that we don't leave a stray empty one.
-        monitors[*active_monitor_idx].active_window()?;
 
         let (mon_idx, ref_idx) = match reference {
             Some((Some(output), ref_idx)) => {
