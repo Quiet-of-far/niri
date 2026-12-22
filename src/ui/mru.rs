@@ -224,6 +224,11 @@ struct Thumbnail {
     config: niri_config::MruPreviews,
     open_animation: Option<Animation>,
     move_animation: Option<MoveAnimation>,
+    /// Whether the window closed while the UI was fading out.
+    ///
+    /// The thumbnail isn't drawn any more then, but it keeps its place in the list: the others and
+    /// the selection don't change while they fade out.
+    window_closed: bool,
     title_texture: RefCell<TitleTexture>,
     background: RefCell<FocusRing>,
     border: RefCell<FocusRing>,
@@ -256,6 +261,7 @@ impl Thumbnail {
             config,
             open_animation: None,
             move_animation: None,
+            window_closed: false,
             title_texture: Default::default(),
             background: RefCell::new(background),
             border: RefCell::new(border),
@@ -1084,8 +1090,15 @@ impl WindowMruUi {
     }
 
     pub fn remove_window(&mut self, id: MappedId) {
-        let UiState::Open(inner) = &mut self.state else {
-            return;
+        let inner = match &mut self.state {
+            UiState::Open(inner) => inner,
+            UiState::Closing { inner, .. } => {
+                if let Some(idx) = inner.wmru.idx_of(id) {
+                    inner.wmru.thumbnails[idx].window_closed = true;
+                }
+                return;
+            }
+            UiState::Closed { .. } => return,
         };
 
         let Some(_thumbnail) = inner.remove_window(id) else {
@@ -1543,6 +1556,10 @@ impl Inner {
         let view_pos = round(self.view_pos.current());
 
         self.thumbnails().filter_map(move |(thumbnail, mut geo)| {
+            if thumbnail.window_closed {
+                return None;
+            }
+
             geo.loc.x -= view_pos;
             geo.loc.x += round(thumbnail.render_offset());
 
