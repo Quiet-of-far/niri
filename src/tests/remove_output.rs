@@ -473,3 +473,51 @@ fn touch_drag_survives_a_removed_output() {
     draw(&mut f, id, &surface);
     assert!(active_workspace_has_only_the_active_window(&mut f));
 }
+
+fn magnify_second_output(f: &mut Fixture, id: ClientId) {
+    f.niri().toggle_magnifier();
+    f.niri_complete_animations();
+    move_to(f, id, 2, (640., 360.));
+    button(f, id, BTN_MIDDLE, ButtonState::Pressed);
+    move_to(f, id, 2, (600., 340.));
+    let center = f.niri().magnifier_center.borrow().clone().unwrap();
+    assert_eq!(center.0, f.niri_output(2));
+}
+
+#[test]
+fn dragging_the_magnifier_survives_a_removed_output() {
+    let mut config = Config::default();
+    config.magnifier.track_cursor = false;
+    let (mut f, id) = set_up(config);
+    add_window(&mut f, id);
+    magnify_second_output(&mut f, id);
+
+    remove_output(&mut f, 2);
+    move_to(&mut f, id, 1, (300., 500.));
+    button(&mut f, id, BTN_MIDDLE, ButtonState::Released);
+
+    // The magnifier can be used on the remaining output.
+    button(&mut f, id, BTN_MIDDLE, ButtonState::Pressed);
+    move_to(&mut f, id, 1, (350., 520.));
+    let center = f.niri().magnifier_center.borrow().clone().unwrap();
+    assert_eq!(center.0, f.niri_output(1));
+    button(&mut f, id, BTN_MIDDLE, ButtonState::Released);
+}
+
+#[test]
+fn moving_the_magnifier_by_bind_survives_a_removed_output() {
+    let mut config = Config::default();
+    config.magnifier.track_cursor = false;
+    let (mut f, id) = set_up(config);
+    add_window(&mut f, id);
+    magnify_second_output(&mut f, id);
+    button(&mut f, id, BTN_MIDDLE, ButtonState::Released);
+
+    remove_output(&mut f, 2);
+    f.niri().move_magnifier_center(1., 0.);
+
+    move_to(&mut f, id, 1, (300., 500.));
+    f.niri().move_magnifier_center(1., 0.);
+    let center = f.niri().magnifier_center.borrow().clone().unwrap();
+    assert_eq!(center.0, f.niri_output(1));
+}

@@ -4423,6 +4423,13 @@ impl Niri {
         if self.window_mru_ui.output() == Some(output) {
             self.cancel_mru();
         }
+
+        // The magnifier locks its center anew, on an output that exists.
+        self.magnifier_center
+            .get_mut()
+            .take_if(|(locked, _)| *locked == *output);
+        self.magnifier_center_anim
+            .take_if(|anim| anim.output == *output);
     }
 
     pub fn output_resized(&mut self, output: &Output) {
@@ -5508,7 +5515,8 @@ impl Niri {
     }
 
     pub fn set_magnifier_center(&mut self, output: &Output, center: Point<i32, Physical>) -> bool {
-        if !self.can_drag_magnifier_center() {
+        // A drag of the center may outlast its output.
+        if !self.can_drag_magnifier_center() || !self.output_exists(output) {
             return false;
         }
 
