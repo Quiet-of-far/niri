@@ -1004,12 +1004,14 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     return self.compute_new_view_offset_for_column_fit(target_x, idx);
                 }
 
-                // Always take the left or right neighbor of the target as the source.
+                // Always take the left or right neighbor of the target as the source, looking past
+                // the placeholder columns of minimized windows.
                 let source_idx = if prev_idx > idx {
-                    min(idx + 1, self.columns.len() - 1)
+                    self.next_interactive_column(idx)
                 } else {
-                    idx.saturating_sub(1)
+                    self.prev_interactive_column(idx)
                 };
+                let source_idx = source_idx.unwrap_or(idx);
 
                 let source_col_x = self.column_x(source_idx);
                 let source_col_width = self.columns[source_idx].width();
@@ -1144,12 +1146,17 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             return;
         }
 
-        self.animate_view_offset_to_column_with_config(
-            None,
-            idx,
-            Some(self.active_column_idx),
-            config,
-        );
+        self.activate_column_from(Some(self.active_column_idx), idx, config);
+    }
+
+    /// Activates the column at `idx`, with the focus coming from `prev_idx` if that's still shown.
+    fn activate_column_from(
+        &mut self,
+        prev_idx: Option<usize>,
+        idx: usize,
+        config: niri_config::Animation,
+    ) {
+        self.animate_view_offset_to_column_with_config(None, idx, prev_idx, config);
 
         if self.active_column_idx != idx {
             self.active_column_idx = idx;
@@ -2133,7 +2140,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             .next_interactive_column(self.active_column_idx)
             .or_else(|| self.prev_interactive_column(self.active_column_idx));
         if let Some(idx) = idx {
-            self.activate_column_with_anim_config(idx, self.options.animations.window_movement.0);
+            // It takes the place of a column that is gone.
+            self.activate_column_from(None, idx, self.options.animations.window_movement.0);
         }
     }
 

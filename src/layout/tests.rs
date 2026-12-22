@@ -13031,3 +13031,71 @@ fn single_column_stays_centered_next_to_a_minimized_window() {
     );
     assert_eq!(window_render_pos(&layout, 1).x, centered);
 }
+
+#[test]
+fn center_on_overflow_looks_past_minimized_windows() {
+    let mut options = window_sized_options();
+    options.layout.center_focused_column = CenterFocusedColumn::OnOverflow;
+
+    // The two shown windows don't fit on the screen together, so the focused one is centered.
+    for focus in [1, 3] {
+        let run = |with_minimized: bool| {
+            let mut ops = vec![Op::AddOutput(1)];
+            for id in 1..=3 {
+                if with_minimized || id != 2 {
+                    ops.push(Op::AddWindow {
+                        params: wide_625_params(id),
+                    });
+                    ops.push(Op::Communicate(id));
+                }
+            }
+            if with_minimized {
+                ops.push(Op::MinimizeWindow(2));
+            }
+            ops.extend([
+                Op::FocusWindow(4 - focus),
+                Op::CompleteAnimations,
+                Op::FocusWindow(focus),
+                Op::CompleteAnimations,
+            ]);
+            let layout = check_ops_with_options(options.clone(), ops);
+            window_render_pos(&layout, focus).x
+        };
+        assert_eq!(run(false), 328.);
+        assert_eq!(run(true), 328.);
+    }
+}
+
+#[test]
+fn center_on_overflow_leaves_the_view_when_closing_next_to_a_minimized_window() {
+    let mut options = window_sized_options();
+    options.layout.center_focused_column = CenterFocusedColumn::OnOverflow;
+
+    // Window 4 takes the place of window 2, with and without the minimized one in between.
+    let run = |with_minimized: bool| {
+        let mut ops = vec![Op::AddOutput(1)];
+        for id in [1, 2, 3, 4] {
+            if with_minimized || id != 3 {
+                let mut params = TestWindowParams::new(id);
+                let width = if id == 2 { 900 } else { 625 };
+                params.bbox = Rectangle::from_size(Size::from((width, 200)));
+                ops.push(Op::AddWindow { params });
+            }
+        }
+        if with_minimized {
+            ops.push(Op::MinimizeWindow(3));
+        }
+        ops.extend([
+            Op::FocusWindow(1),
+            Op::FocusWindow(2),
+            Op::CompleteAnimations,
+            Op::CloseWindow(2),
+            Op::CompleteAnimations,
+        ]);
+        let layout = check_ops_with_options(options.clone(), ops);
+        assert_eq!(layout.focus().map(|win| *win.id()), Some(4));
+        window_render_pos(&layout, 4).x
+    };
+    assert_eq!(run(false), 190.);
+    assert_eq!(run(true), 190.);
+}
