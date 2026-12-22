@@ -3197,6 +3197,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         let gap = self.options.layout.gaps;
         let col_xs = self.column_xs(self.data.iter().copied());
         for (idx, col_x) in col_xs.take(self.columns.len()).enumerate() {
+            if !self.columns[idx].has_visible_tiles() {
+                // Placeholder columns of minimized windows don't take up any space.
+                continue;
+            }
+
             if col_x < view_x + working_x + gap {
                 // Column goes off-screen to the left.
                 continue;

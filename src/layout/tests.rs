@@ -13120,3 +13120,45 @@ fn window_opens_focused_with_a_fullscreen_one_minimized() {
     ]);
     assert_eq!(layout.focus().map(|window| *window.id()), Some(3));
 }
+
+/// The render positions of windows 1 and 3 and the width of 3 after `op`, with or without a
+/// minimized window 2 between them.
+fn geometry_next_to_minimized(with_minimized: bool, op: &Op) -> (f64, f64, f64) {
+    let mut ops = vec![Op::AddOutput(1)];
+    for id in 1..=3 {
+        if with_minimized || id != 2 {
+            let mut params = TestWindowParams::new(id);
+            params.bbox = Rectangle::from_size(Size::from((300, 200)));
+            ops.push(Op::AddWindow { params });
+        }
+    }
+    if with_minimized {
+        ops.push(Op::MinimizeWindow(2));
+    }
+    ops.extend([
+        Op::FocusWindow(3),
+        op.clone(),
+        Op::Communicate(3),
+        Op::CompleteAnimations,
+    ]);
+    let layout = check_ops_with_options(window_sized_options(), ops);
+    let (tile, _, _) = layout
+        .active_workspace()
+        .unwrap()
+        .tiles_with_render_positions()
+        .find(|(tile, _, _)| *tile.window().id() == 3)
+        .unwrap();
+    (
+        window_render_pos(&layout, 1).x,
+        window_render_pos(&layout, 3).x,
+        tile.tile_size().w,
+    )
+}
+
+#[test]
+fn center_visible_columns_ignores_minimized_windows() {
+    let op = Op::CenterVisibleColumns;
+    let expected = (332., 648., 300.);
+    assert_eq!(geometry_next_to_minimized(false, &op), expected);
+    assert_eq!(geometry_next_to_minimized(true, &op), expected);
+}
