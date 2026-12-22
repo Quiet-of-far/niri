@@ -163,7 +163,9 @@ impl State {
                 return;
             }
             CastTarget::Output { output, .. } => {
-                if let Some(output) = output.upgrade() {
+                // A dynamic cast is switched away from a removed output only when idle.
+                let output = output.upgrade();
+                if let Some(output) = output.filter(|output| self.niri.output_exists(output)) {
                     self.niri.queue_redraw(&output);
                 }
                 return;
@@ -207,17 +209,16 @@ impl State {
                 let mut pointer_location = Point::default();
 
                 if self.niri.pointer_visibility.is_visible() {
-                    if let Some((pointer_pos, win_pos)) =
-                        self.niri.pointer_pos_for_window_cast(mapped)
-                    {
+                    // If the output is currently disconnected, there's no pointer on it.
+                    let output_geo = self.niri.global_space.output_geometry(output);
+                    let pointer = self.niri.pointer_pos_for_window_cast(mapped);
+                    if let Some((output_geo, (pointer_pos, win_pos))) = output_geo.zip(pointer) {
                         // Pointer location must be relative to the screencast buffer.
                         // - win_pos is the position of the main window surface in output-local
                         //   coordinates
                         // - bbox.loc moves us relative to the screencast buffer
                         let buf_pos = win_pos + bbox.loc.to_f64().to_logical(scale);
-                        let output_pos =
-                            self.niri.global_space.output_geometry(output).unwrap().loc;
-                        pointer_location = pointer_pos - output_pos.to_f64() - buf_pos;
+                        pointer_location = pointer_pos - output_geo.loc.to_f64() - buf_pos;
 
                         let pos = buf_pos.to_physical_precise_round(scale).upscale(-1);
                         self.niri.render_pointer(renderer, output, &mut |elem| {
