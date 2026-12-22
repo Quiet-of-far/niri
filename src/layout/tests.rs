@@ -43,6 +43,7 @@ struct TestWindowInner {
     is_windowed_fullscreen: Cell<bool>,
     is_pending_windowed_fullscreen: Cell<bool>,
     is_minimized: Cell<bool>,
+    preferred_scale: Cell<Option<f64>>,
     animate_next_configure: Cell<bool>,
     animation_snapshot: RefCell<Option<LayoutElementRenderSnapshot>>,
     rules: ResolvedWindowRules,
@@ -97,6 +98,7 @@ impl TestWindow {
             is_windowed_fullscreen: Cell::new(false),
             is_pending_windowed_fullscreen: Cell::new(false),
             is_minimized: Cell::new(false),
+            preferred_scale: Cell::new(None),
             animate_next_configure: Cell::new(false),
             animation_snapshot: RefCell::new(None),
             rules: params.rules.unwrap_or_default(),
@@ -208,7 +210,9 @@ impl LayoutElement for TestWindow {
         false
     }
 
-    fn set_preferred_scale_transform(&self, _scale: output::Scale, _transform: Transform) {}
+    fn set_preferred_scale_transform(&self, scale: output::Scale, _transform: Transform) {
+        self.0.preferred_scale.set(Some(scale.fractional_scale()));
+    }
 
     fn has_ssd(&self) -> bool {
         false
@@ -3511,6 +3515,46 @@ fn interactive_move_drop_on_other_output_during_animation() {
         Op::InteractiveMoveEnd { window: 3 },
     ];
     check_ops(ops);
+}
+
+#[test]
+fn output_scale_changes_during_interactive_move() {
+    // The moved window follows the scale of the output it is on, and of no other one.
+    for (changed, expected) in [(1, 1.3), (2, 1.)] {
+        let layout = check_ops([
+            Op::AddOutput(1),
+            Op::AddOutput(2),
+            Op::AddWindow {
+                params: TestWindowParams::new(1),
+            },
+            Op::InteractiveMoveBegin {
+                window: 1,
+                output_idx: 1,
+                px: 0.,
+                py: 0.,
+            },
+            Op::InteractiveMoveUpdate {
+                window: 1,
+                dx: 1000.,
+                dy: 0.,
+                output_idx: 1,
+                px: 0.,
+                py: 0.,
+            },
+            Op::SetOutputScale {
+                id: changed,
+                scale: 1.3,
+            },
+        ]);
+
+        let Some(InteractiveMoveState::Moving(move_)) = &layout.interactive_move else {
+            panic!("the move must be ongoing");
+        };
+        assert_eq!(move_.tile.scale(), expected);
+        // The window is told, so that it redraws at the new scale.
+        let window = move_.tile.window();
+        assert_eq!(window.0.preferred_scale.get(), Some(expected));
+    }
 }
 
 #[test]
