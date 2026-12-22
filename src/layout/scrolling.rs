@@ -958,8 +958,9 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         let width = self.data[idx].width;
 
         if self.options.layout.center_focused_column == CenterFocusedColumn::OnOverflow
-            && 0 < idx
-            && self.data[idx - 1].width + 3. * gaps + width > area.size.w
+            && self
+                .prev_interactive_column(idx)
+                .is_some_and(|prev| self.data[prev].width + 3. * gaps + width > area.size.w)
         {
             return self.compute_new_view_offset_for_column_centered(None, idx);
         }
@@ -1540,12 +1541,18 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         anim_config: Option<niri_config::Animation>,
     ) -> Column<W> {
         let view_pos_before = self.view_pos();
+        // Which column to go to depends on the ones that are shown. Placeholder columns of
+        // minimized windows may be anywhere in between or behind them.
+        let prev_idx = self.prev_interactive_column(column_idx);
         let refill_right_edge = anim_config.is_none()
             && !self.view_offset.is_gesture()
             && column_idx == self.active_column_idx
-            && 0 < column_idx
-            && column_idx + 1 == self.columns.len()
-            && self.columns.iter().all(|col| col.sizing_mode().is_normal());
+            && prev_idx.is_some()
+            && self.next_interactive_column(column_idx).is_none()
+            && self
+                .columns
+                .iter()
+                .all(|col| !col.has_visible_tiles() || col.sizing_mode().is_normal());
         let focus_left_refill = anim_config.is_none() && self.should_focus_left_refill(column_idx);
 
         // Animate movement of the other columns.
@@ -1581,9 +1588,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             self.activate_prev_column_on_removal = None;
         }
 
+        let mut prev_offset = None;
         if column_idx == self.active_column_idx {
             self.view_offset_to_restore = None;
             self.view_offset_before_full_width = None;
+            prev_offset = self.activate_prev_column_on_removal.take();
         }
 
         if self.columns.is_empty() {
@@ -1598,44 +1607,32 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             self.active_column_idx -= 1;
             self.activate_prev_column_on_removal = None;
         } else if refill_right_edge {
-            let target_idx = self.columns.len() - 1;
+            let target_idx = prev_idx.unwrap();
             self.activate_column_with_anim_config(target_idx, view_config);
 
             if !self.is_centering_focused_column() {
                 let offset = self.compute_new_view_offset_for_rightmost_column(target_idx);
                 self.animate_view_offset_with_config(target_idx, offset, view_config);
             }
-        } else if column_idx == self.active_column_idx
-            && self.activate_prev_column_on_removal.is_some()
-        {
+        } else if let Some((prev_idx, prev_offset)) = prev_idx.zip(prev_offset) {
             // The active column was removed, and we needed to activate the previous column.
-            if 0 < column_idx {
-                let prev_offset = self.activate_prev_column_on_removal.unwrap();
+            self.activate_column_with_anim_config(prev_idx, view_config);
 
-                self.activate_column_with_anim_config(self.active_column_idx - 1, view_config);
-
-                // Restore the view offset but make sure to scroll the view in case the
-                // previous window had resized.
-                self.animate_view_offset_with_config(
-                    self.active_column_idx,
-                    prev_offset,
-                    view_config,
-                );
-                self.animate_view_offset_to_column_with_config(
-                    None,
-                    self.active_column_idx,
-                    None,
-                    view_config,
-                );
-            }
+            // Restore the view offset but make sure to scroll the view in case the
+            // previous window had resized.
+            self.animate_view_offset_with_config(self.active_column_idx, prev_offset, view_config);
+            self.animate_view_offset_to_column_with_config(
+                None,
+                self.active_column_idx,
+                None,
+                view_config,
+            );
+        } else if focus_left_refill {
+            // Reveal the left neighbor on the same timeline as the columns closing the gap.
+            self.activate_column_with_anim_config(prev_idx.unwrap(), movement_config);
         } else {
             let target_idx = min(self.active_column_idx, self.columns.len() - 1);
-            if focus_left_refill {
-                // Reveal the left neighbor on the same timeline as the columns closing the gap.
-                self.activate_column_with_anim_config(target_idx - 1, movement_config);
-            } else {
-                self.activate_column_with_anim_config(target_idx, view_config);
-            }
+            self.activate_column_with_anim_config(target_idx, view_config);
         }
 
         let closing_config = if focus_left_refill {
@@ -1656,12 +1653,17 @@ impl<W: LayoutElement> ScrollingSpace<W> {
     }
 
     fn should_focus_left_refill(&self, column_idx: usize) -> bool {
+        let (Some(prev_idx), Some(next_idx)) = (
+            self.prev_interactive_column(column_idx),
+            self.next_interactive_column(column_idx),
+        ) else {
+            return false;
+        };
+
         !self.view_offset.is_gesture()
             && self.columns[column_idx].sizing_mode().is_normal()
             && column_idx == self.active_column_idx
             && self.activate_prev_column_on_removal.is_none()
-            && 0 < column_idx
-            && column_idx + 1 < self.columns.len()
             && {
                 let view_x = self.target_view_pos();
                 let area = self.working_area;
@@ -1671,7 +1673,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     (right.min(area.loc.x + area.size.w) - left.max(area.loc.x)).max(0.)
                 };
 
-                visible_width(column_idx - 1) < visible_width(column_idx + 1)
+                visible_width(prev_idx) < visible_width(next_idx)
             }
     }
 

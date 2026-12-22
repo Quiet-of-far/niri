@@ -9886,6 +9886,176 @@ fn removing_rightmost_column_preserves_centering_mode() {
     }
 }
 
+/// Closes, minimizes or moves away `window` in a strip of `count` columns, some of them minimized,
+/// and checks that the focus and the view go where they go without the minimized ones.
+///
+/// `window` is focused coming from the last column, so it's on the left side of the screen.
+#[track_caller]
+fn check_removal_next_to_minimized(
+    options: Options,
+    count: usize,
+    minimized: &[usize],
+    window: usize,
+    expected_focus: usize,
+) {
+    for remove in [
+        Op::CloseWindow(window),
+        Op::MinimizeWindow(window),
+        Op::MoveWindowToWorkspaceDown(false),
+        Op::MoveColumnToWorkspaceDown(false),
+    ] {
+        let run = |with_minimized: bool| {
+            let mut ops = vec![Op::AddOutput(1)];
+            for id in 1..=count {
+                if with_minimized || !minimized.contains(&id) {
+                    ops.push(Op::AddWindow {
+                        params: wide_625_params(id),
+                    });
+                    ops.push(Op::Communicate(id));
+                }
+            }
+            let mut layout = check_ops_with_options(options.clone(), ops);
+            if with_minimized {
+                check_ops_on_layout(
+                    &mut layout,
+                    minimized.iter().copied().map(Op::MinimizeWindow),
+                );
+            }
+
+            check_ops_on_layout(&mut layout, [Op::FocusColumnLast, Op::CompleteAnimations]);
+            check_ops_on_layout(
+                &mut layout,
+                [Op::FocusWindow(window), Op::CompleteAnimations],
+            );
+            let before = scrolling_view_pos(&layout);
+            check_ops_on_layout(&mut layout, [remove.clone(), Op::CompleteAnimations]);
+            let focus = layout.focus().map(|window| *window.id());
+            (before, scrolling_view_pos(&layout), focus)
+        };
+
+        let actual = run(true);
+        let expected = run(false);
+        assert_eq!(actual, expected, "{remove:?}");
+        assert_eq!(actual.2, Some(expected_focus), "{remove:?}");
+    }
+}
+
+#[test]
+fn removing_rightmost_visible_column_refills_view() {
+    // One and two minimized windows behind the last visible one.
+    check_removal_next_to_minimized(window_sized_options(), 4, &[4], 3, 2);
+    check_removal_next_to_minimized(window_sized_options(), 5, &[4, 5], 3, 2);
+    // And in front of it, where the column that becomes the last one isn't the direct neighbor.
+    check_removal_next_to_minimized(window_sized_options(), 5, &[3, 5], 4, 2);
+}
+
+#[test]
+fn removing_rightmost_visible_column_centers_on_overflow() {
+    // Whether the new last column gets centered depends on the visible column left of it.
+    let mut options = window_sized_options();
+    options.layout.center_focused_column = CenterFocusedColumn::OnOverflow;
+    check_removal_next_to_minimized(options, 5, &[2, 5], 4, 3);
+}
+
+#[test]
+fn removing_rightmost_visible_column_ignores_minimized_maximized_window() {
+    let run = |with_minimized: bool| {
+        let mut layout = wide_columns(if with_minimized { 4 } else { 3 }, window_sized_options());
+        if with_minimized {
+            check_ops_on_layout(
+                &mut layout,
+                [
+                    Op::MaximizeWindowToEdges { id: Some(4) },
+                    Op::Communicate(4),
+                    Op::MinimizeWindow(4),
+                ],
+            );
+        }
+        check_ops_on_layout(
+            &mut layout,
+            [
+                Op::FocusColumnFirst,
+                Op::CompleteAnimations,
+                Op::FocusWindow(3),
+                Op::CompleteAnimations,
+                Op::CloseWindow(3),
+                Op::CompleteAnimations,
+            ],
+        );
+        scrolling_view_pos(&layout)
+    };
+    assert_eq!(run(true), run(false));
+}
+
+#[test]
+fn removing_middle_column_looks_past_minimized_neighbors() {
+    // The next window on the right is on screen, and the one on the left isn't. That one takes the
+    // focus and comes into view.
+    check_removal_next_to_minimized(window_sized_options(), 5, &[2], 3, 1);
+    check_removal_next_to_minimized(window_sized_options(), 5, &[4], 3, 2);
+    check_removal_next_to_minimized(window_sized_options(), 5, &[2, 4], 3, 1);
+
+    // With both of them on screen, it's the one on the right.
+    let mut ops = vec![Op::AddOutput(1)];
+    ops.extend((1..=4).map(|id| Op::AddWindow {
+        params: TestWindowParams::new(id),
+    }));
+    ops.extend([
+        Op::MinimizeWindow(2),
+        Op::FocusWindow(1),
+        Op::FocusWindow(3),
+        Op::CloseWindow(3),
+    ]);
+    let layout = check_ops_with_options(window_sized_options(), ops);
+    assert_eq!(layout.focus().map(|window| *window.id()), Some(4));
+}
+
+#[test]
+fn closing_new_window_with_only_minimized_windows_left() {
+    // There is no window to go back to.
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::MinimizeWindow(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::CloseWindow(2),
+    ]);
+    assert!(layout.focus().is_none());
+
+    check_ops_on_layout(&mut layout, [Op::UnminimizeWindow(1)]);
+    assert_eq!(layout.focus().map(|window| *window.id()), Some(1));
+}
+
+#[test]
+fn closing_new_window_returns_past_minimized_window() {
+    // Window 3 opens from the column of windows 1 and 2, and window 1 gets minimized out of that
+    // column, which puts it between the two. Closing window 3 still goes back to window 2.
+    let layout = check_ops([
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::ConsumeOrExpelWindowLeft { id: None },
+        Op::AddWindow {
+            params: TestWindowParams::new(4),
+        },
+        Op::FocusWindow(2),
+        Op::AddWindow {
+            params: TestWindowParams::new(3),
+        },
+        Op::MinimizeWindow(1),
+        Op::CloseWindow(3),
+    ]);
+    assert_eq!(layout.focus().map(|window| *window.id()), Some(2));
+}
+
 #[test]
 fn grid_close_after_focused_window_removal_refits_view() {
     let mut options = window_sized_options();
