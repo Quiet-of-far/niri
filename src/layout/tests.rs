@@ -13162,3 +13162,33 @@ fn center_visible_columns_ignores_minimized_windows() {
     assert_eq!(geometry_next_to_minimized(false, &op), expected);
     assert_eq!(geometry_next_to_minimized(true, &op), expected);
 }
+
+#[test]
+fn expand_column_to_available_width_ignores_minimized_windows() {
+    let op = Op::ExpandColumnToAvailableWidth;
+    let expected = (16., 332., 932.);
+    assert_eq!(geometry_next_to_minimized(false, &op), expected);
+    assert_eq!(geometry_next_to_minimized(true, &op), expected);
+
+    // With nothing else shown, it becomes a full-width column, which can be toggled back.
+    let layout = check_ops([
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::MinimizeWindow(2),
+        Op::SetColumnWidth(SizeChange::SetFixed(300)),
+        op,
+        Op::MaximizeColumn,
+    ]);
+    let column = layout
+        .active_workspace()
+        .unwrap()
+        .scrolling()
+        .active_column();
+    let (tile, _) = column.unwrap().tiles().next().unwrap();
+    assert_eq!(tile.window().requested_size().unwrap().w, 300);
+}
