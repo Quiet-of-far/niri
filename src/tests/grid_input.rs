@@ -109,7 +109,7 @@ fn point_on(f: &mut Fixture, window: &Window) -> Point<f64, Logical> {
     panic!("window not found on screen");
 }
 
-fn press_key(f: &mut Fixture, name: &str, key_state: KeyState) {
+pub(super) fn press_key(f: &mut Fixture, name: &str, key_state: KeyState) {
     let state = f.niri_state();
     let keyboard = state.niri.seat.get_keyboard().unwrap();
     let code = keyboard.with_xkb_state(state, |xkb| {
