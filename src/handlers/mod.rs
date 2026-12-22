@@ -154,6 +154,11 @@ impl TabletSeatHandler for State {
 
 impl PointerConstraintsHandler for State {
     fn new_constraint(&mut self, _surface: &WlSurface, _pointer: &PointerHandle<Self>) {
+        #[cfg(feature = "agent")]
+        if self.agent_new_constraint(_pointer) {
+            return;
+        }
+
         // Pointer constraints track pointer focus internally, so make sure it's up to date before
         // activating a new one.
         self.refresh_pointer_contents();
@@ -167,6 +172,11 @@ impl PointerConstraintsHandler for State {
         pointer: &PointerHandle<Self>,
         location: Point<f64, Logical>,
     ) {
+        // Only the user's cursor moves to where the app left its own.
+        if self.niri.seat.get_pointer().as_ref() != Some(pointer) {
+            return;
+        }
+
         let is_constraint_active = with_pointer_constraint(surface, pointer, |constraint| {
             constraint.is_some_and(|c| c.is_active())
         });
@@ -215,6 +225,10 @@ impl PointerConstraintsHandler for State {
         pointer: &PointerHandle<Self>,
         reason: ConstraintRemove,
     ) {
+        if self.niri.seat.get_pointer().as_ref() != Some(pointer) {
+            return;
+        }
+
         // Since a pointer constraint is broken when a surface loses pointer focus, and one surface
         // can only have a single pointer constraint at once, assume there can be only one
         // constraint active at once, and therefore the global position hint should come from that

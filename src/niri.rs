@@ -530,6 +530,9 @@ pub struct Niri {
     pub ipc_outputs_changed: bool,
 
     pub satellite: Option<Satellite>,
+    /// X server for X11 apps launched for the agent.
+    #[cfg(feature = "agent")]
+    pub agent_satellite: Option<Satellite>,
 
     #[cfg(feature = "xdp-gnome-screencast")]
     pub casting: Screencasting,
@@ -4038,6 +4041,8 @@ impl Niri {
             ipc_outputs_changed: false,
 
             satellite: None,
+            #[cfg(feature = "agent")]
+            agent_satellite: None,
 
             #[cfg(feature = "xdp-gnome-screencast")]
             casting: screencasting,
@@ -4082,6 +4087,8 @@ impl Niri {
             hide_agent_seat: crate::agent::hides_agent_seat(&client, &config),
             #[cfg(feature = "agent")]
             agent_client: agent,
+            #[cfg(feature = "agent")]
+            x11: crate::agent::is_x11_server(&client),
             xx_hotkey_serial: Default::default(),
         });
 
@@ -10246,6 +10253,9 @@ pub struct ClientState {
     /// Whether this client connected through the agent socket.
     #[cfg(feature = "agent")]
     pub agent_client: bool,
+    /// Whether the windows of this client are those of X11 apps.
+    #[cfg(feature = "agent")]
+    pub x11: bool,
     /// Serial and deadline for xdg-activation tokens minting from xx-hotkey.
     pub xx_hotkey_serial: Mutex<Option<(Serial, Instant)>>,
 }

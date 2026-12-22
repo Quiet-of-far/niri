@@ -35,6 +35,7 @@ window-rule {
     match is-active-in-column=true
     match is-floating=true
     match is-window-cast-target=true
+    match is-agent=true
     match is-urgent=true
     match at-startup=true
 
@@ -269,6 +270,25 @@ Matches floating windows.
 ```kdl
 window-rule {
     match is-floating=true
+}
+```
+
+#### `is-agent`
+
+<sup>Since: next release</sup>
+
+Can be `true` or `false`.
+Matches windows of apps that were started for the [agent seat](./Agent-Seat.md) with `niri msg agent launch`.
+
+```kdl
+// Keep the agent's windows on their own workspace, and its games running.
+workspace "agent"
+
+window-rule {
+    match is-agent=true
+
+    open-on-workspace "agent"
+    offscreen-fps 30
 }
 ```
 

@@ -58,9 +58,6 @@ impl CompositorHandler for State {
         let _span = trace_span!("commit", surface = %surface.id()).entered();
         trace!("commit");
 
-        #[cfg(feature = "agent")]
-        self.agent_on_commit(surface);
-
         on_commit_buffer_handler::<Self>(surface);
         self.backend.early_import(surface);
 
@@ -73,6 +70,9 @@ impl CompositorHandler for State {
         self.niri
             .root_surface
             .insert(surface.clone(), root_surface.clone());
+
+        #[cfg(feature = "agent")]
+        self.agent_on_commit(surface);
 
         if is_sync_subsurface(surface) {
             return;

@@ -409,13 +409,14 @@ pub fn handle_msg(mut msg: Msg, json: bool, print_request: bool) -> anyhow::Resu
                     action:
                         AgentAction::Capture {
                             id,
+                            output,
                             path: Some(path),
                             ..
                         },
                     ..
                 } = &msg
                 {
-                    return write_agent_capture(*id, path, &capture);
+                    return write_agent_capture(*id, output.clone(), path, &capture);
                 }
 
                 if json {
@@ -965,11 +966,15 @@ mod tests {
 /// Where a capture written with `agent capture --path` sits in its window, saved next to the PNG.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct AgentCaptureInfo {
-    id: u64,
+    /// The window, or else the output, in the image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    output: Option<String>,
     path: PathBuf,
     width: u32,
     height: u32,
-    /// Window coordinates of the image's top-left corner.
+    /// Window or output coordinates of the image's top-left corner.
     origin: (f64, f64),
     /// Image pixels per logical pixel.
     scale: f64,
@@ -981,7 +986,12 @@ fn agent_capture_info_path(image: &Path) -> PathBuf {
     PathBuf::from(path)
 }
 
-fn write_agent_capture(id: u64, path: &Path, capture: &AgentCapture) -> anyhow::Result<()> {
+fn write_agent_capture(
+    id: Option<u64>,
+    output: Option<String>,
+    path: &Path,
+    capture: &AgentCapture,
+) -> anyhow::Result<()> {
     let png = base64::engine::general_purpose::STANDARD
         .decode(&capture.png_base64)
         .context("error decoding capture response")?;
@@ -998,6 +1008,7 @@ fn write_agent_capture(id: u64, path: &Path, capture: &AgentCapture) -> anyhow::
 
     let info = AgentCaptureInfo {
         id,
+        output,
         path: std::path::absolute(path).unwrap_or_else(|_| path.to_owned()),
         width,
         height,
@@ -1039,17 +1050,23 @@ fn prepare_agent_action(
     let info: AgentCaptureInfo =
         serde_json::from_slice(&info).with_context(|| format!("error parsing {info_path:?}"))?;
 
-    let (id, x, y) = match &mut action {
-        AgentAction::Move { id, x, y }
-        | AgentAction::Click { id, x, y, .. }
-        | AgentAction::Button { id, x, y, .. }
-        | AgentAction::Scroll { id, x, y, .. } => (id, x, y),
+    let (target, x, y) = match &mut action {
+        AgentAction::Move { target, x, y }
+        | AgentAction::Click { target, x, y, .. }
+        | AgentAction::Button { target, x, y, .. }
+        | AgentAction::Scroll { target, x, y, .. } => (target, x, y),
         _ => bail!("--image only applies to move, click, button and scroll"),
     };
-    if *id != info.id {
+    if target.id != info.id || target.output != info.output {
+        let name = |id: Option<u64>, output: &Option<String>| match (id, output) {
+            (Some(id), _) => format!("window {id}"),
+            (None, Some(output)) => format!("output {output}"),
+            (None, None) => String::from("anything"),
+        };
         bail!(
-            "{image:?} is a capture of window {}, not window {id}",
-            info.id
+            "{image:?} is a capture of {}, not {}",
+            name(info.id, &info.output),
+            name(target.id, &target.output),
         );
     }
 

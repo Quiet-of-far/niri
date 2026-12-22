@@ -234,7 +234,7 @@ impl State {
     }
 
     /// Returns the configured keymap as XKB_KEYMAP_FORMAT_TEXT_V1.
-    fn configured_keymap(&mut self) -> KeymapFile {
+    pub fn configured_keymap(&mut self) -> KeymapFile {
         if let Some(keymap) = &self.niri.configured_keymap {
             return keymap.clone();
         }

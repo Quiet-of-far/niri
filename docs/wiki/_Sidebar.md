@@ -10,6 +10,7 @@
 * [Global Shortcuts](./Global-Shortcuts.md)
 * [Layer‐Shell Components](./Layer%E2%80%90Shell-Components.md)
 * [IPC, `niri msg`](./IPC.md)
+* [Agent Seat](./Agent-Seat.md)
 * [Application-Specific Issues](./Application-Issues.md)
 * [Nvidia](./Nvidia.md)
 * [Xwayland](./Xwayland.md)

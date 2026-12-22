@@ -50,6 +50,11 @@ xwayland-satellite {
     path "xwayland-satellite"
 }
 
+agent {
+    // off
+    hide-seat-from "some-app"
+}
+
 clipboard {
     disable-primary
 }
@@ -507,6 +512,27 @@ By default, it's just `xwayland-satellite`, so it's looked up like any other non
 // Use a custom build of xwayland-satellite.
 xwayland-satellite {
     path "~/source/rs/xwayland-satellite/target/release/xwayland-satellite"
+}
+```
+
+### `agent`
+
+<sup>Since: next release</sup>
+
+Settings for the [agent seat](./Agent-Seat.md), which lets programs drive apps with `niri msg agent`.
+
+`off` turns the agent seat off, along with all `niri msg agent` actions.
+Changing it takes effect after restarting niri.
+
+`hide-seat-from` lists executable names of apps that shouldn't see the agent seat.
+Some apps only handle one seat and switch to the last one they see, so your own mouse and keyboard stop working in them.
+niri knows about a few of those already.
+This applies to apps started afterward.
+
+```kdl
+// Keep an app from switching to the agent seat.
+agent {
+    hide-seat-from "some-app" "another-app"
 }
 ```
 

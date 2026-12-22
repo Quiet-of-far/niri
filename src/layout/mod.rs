@@ -3146,6 +3146,19 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
+    /// Finds where the window is drawn, unless its workspace is out of view.
+    ///
+    /// Returns the output and the position of the window geometry on it.
+    pub fn window_render_loc(&self, window: &W::Id) -> Option<(&Output, Point<f64, Logical>)> {
+        self.monitors().find_map(|mon| {
+            mon.workspaces_with_render_geo().find_map(|(ws, geo)| {
+                ws.tiles_with_render_positions()
+                    .find(|(tile, _, _)| tile.window().id() == window)
+                    .map(|(tile, pos, _)| (mon.output(), geo.loc + pos + tile.window_loc()))
+            })
+        })
+    }
+
     /// Returns the window under the cursor and the hit type.
     pub fn window_under(
         &self,

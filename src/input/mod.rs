@@ -184,6 +184,9 @@ impl State {
     {
         let _span = tracy_client::span!("process_input_event");
 
+        #[cfg(feature = "agent")]
+        self.agent_on_user_input(&event);
+
         // Make sure some logic like workspace clean-up has a chance to run before doing actions.
         if self.niri.advance_animations() {
             self.update_keyboard_focus();

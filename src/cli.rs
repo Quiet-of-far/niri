@@ -112,11 +112,13 @@ pub enum Msg {
     OverviewState,
     /// List screencasts.
     Casts,
-    /// Drive the agent seat, a second input seat for automation.
+    /// Drive apps from a program.
     ///
-    /// The agent seat has its own pointer and keyboard focus, so it can click and type into a
-    /// window without moving your cursor or focus. Points are in logical pixels relative to the
-    /// window's top-left corner; `capture` writes the window image to stdout.
+    /// Actions go through the agent seat, which has its own pointer and keyboard focus, so it can
+    /// click and type into a window without moving your cursor or focus. With --user, they go
+    /// through your own mouse and keyboard, which works with every app. Points are in logical
+    /// pixels relative to the window's top-left corner; `capture` writes the window image to
+    /// stdout.
     Agent {
         /// Treat the points of pointer actions as pixels of this image from `capture --path`.
         #[arg(long, global = true)]

@@ -120,7 +120,7 @@ pub enum Request {
     OverviewState,
     /// Request information about screencasts.
     Casts,
-    /// Drive the agent seat, a second input seat for automation.
+    /// Drive apps from a program, through the agent seat or the user's own devices.
     ///
     /// See the [`agent`] module.
     Agent(agent::AgentAction),
