@@ -54,6 +54,10 @@ pub struct Tile<W: LayoutElement> {
     /// sequence provides most-recently-minimized ordering for restore.
     pub(super) minimized_at: Option<u64>,
 
+    /// Where in the view this tile was, if its window was the last one shown when it was
+    /// minimized.
+    pub(super) minimized_x: Option<f64>,
+
     /// The border around the window.
     border: FocusRing,
 
@@ -225,6 +229,7 @@ impl<W: LayoutElement> Tile<W> {
         Self {
             window,
             minimized_at: None,
+            minimized_x: None,
             border: FocusRing::new(border_config.into()),
             focus_ring: FocusRing::new(focus_ring_config),
             focus_ring_shown: None,

@@ -1327,6 +1327,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         anim_config: Option<niri_config::Animation>,
     ) {
         let was_empty = self.columns.is_empty();
+        let nothing_shown = !self.columns.iter().any(|col| col.has_visible_tiles());
 
         let idx = idx.unwrap_or_else(|| {
             if was_empty {
@@ -1366,14 +1367,6 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         }
 
         if activate {
-            // If this is the first window on an empty workspace, remove the effect of whatever
-            // view_offset was left over and skip the animation.
-            if was_empty {
-                self.view_offset = ViewOffset::Static(0.);
-                self.view_offset =
-                    ViewOffset::Static(self.compute_new_view_offset_for_column(None, idx, None));
-            }
-
             let prev_offset = (!was_empty && idx == self.active_column_idx + 1)
                 .then(|| self.view_offset.stationary());
 
@@ -1386,6 +1379,13 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         // Adding an interactive column may make a previously-allowed placeholder activation
         // invalid (e.g. the first visible window appearing next to minimized-only columns).
         self.ensure_active_column_interactive();
+
+        // For the first window shown on a workspace, remove the effect of whatever view position
+        // was left over and skip the animation.
+        if nothing_shown && self.columns[idx].has_visible_tiles() {
+            self.view_offset =
+                ViewOffset::Static(self.compute_new_view_offset_for_column(Some(0.), idx, None));
+        }
     }
 
     pub fn remove_tile(&mut self, window: &W::Id, transaction: Transaction) -> RemovedTile<W> {
@@ -2410,6 +2410,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             let solo = self.columns[col_idx].tiles.len() == 1;
             let insert_idx = if solo { col_idx } else { col_idx + 1 };
 
+            // The last window shown gets back to its place when it's restored.
+            let shown = self.columns.iter().filter(|col| col.has_visible_tiles());
+            let minimized_x = (solo && shown.count() == 1)
+                .then(|| self.column_x(col_idx) - self.target_view_pos());
+
             let removed = self.remove_tile_by_idx(col_idx, tile_idx, Transaction::new(), None);
             let RemovedTile {
                 mut tile,
@@ -2422,6 +2427,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             tile.alpha_animation = None;
             tile.window_mut().set_minimized(true);
             tile.minimized_at = Some(super::tile::next_minimize_seq());
+            tile.minimized_x = minimized_x;
 
             // Size the minimized window so its grid thumbnail matches a normal full-height
             // column, like every other minimized window. A solo window keeps its own width
@@ -2498,8 +2504,19 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
             tile.window_mut().set_minimized(false);
             tile.minimized_at = None;
+            let x = tile.minimized_x.take();
+            let nothing_shown = !self.columns.iter().any(|col| col.has_visible_tiles());
 
             self.add_tile(Some(col_idx), tile, false, width, is_full_width, None);
+
+            if let Some(x) = x.filter(|_| nothing_shown) {
+                let target_x = self.column_x(col_idx) - x;
+                self.view_offset = ViewOffset::Static(self.compute_new_view_offset_for_column(
+                    Some(target_x),
+                    col_idx,
+                    None,
+                ));
+            }
         }
 
         true

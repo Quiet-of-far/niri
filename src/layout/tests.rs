@@ -12856,3 +12856,136 @@ fn grid_floating_only_windows_stay_in_their_rows() {
     let left: Vec<usize> = (1..=9).filter(|&id| id != 5).collect();
     assert_eq!(same_row(&closed, &left), same_row(&opened, &left));
 }
+
+#[test]
+fn window_opens_on_the_left_after_a_centered_one_closed() {
+    // The minimized window is all that's left in between, on either side of the closed one.
+    for minimized_first in [false, true] {
+        let (minimized, closed) = if minimized_first { (1, 2) } else { (2, 1) };
+        let layout = check_ops_with_options(
+            window_sized_options(),
+            [
+                Op::AddOutput(1),
+                Op::AddWindow {
+                    params: TestWindowParams::new(1),
+                },
+                Op::AddWindow {
+                    params: TestWindowParams::new(2),
+                },
+                Op::MinimizeWindow(minimized),
+                Op::CenterColumn,
+                Op::CompleteAnimations,
+                Op::CloseWindow(closed),
+                Op::AddWindow {
+                    params: TestWindowParams::new(3),
+                },
+            ],
+        );
+        assert_eq!(window_render_pos(&layout, 3).x, 16.);
+    }
+}
+
+#[test]
+fn window_shows_up_on_the_left_after_a_centered_one_is_gone() {
+    let add = |id| Op::AddWindow {
+        params: TestWindowParams::new(id),
+    };
+    for remove in [
+        Op::CloseWindow(2),
+        Op::MinimizeWindow(2),
+        Op::MoveWindowToWorkspaceDown(false),
+        Op::ToggleWindowFloating { id: None },
+    ] {
+        // The other windows are minimized, on the left or on the right of window 2.
+        for order in [&[1, 2][..], &[2, 1], &[1, 4, 2], &[2, 1, 4]] {
+            // Window 1 is restored, or window 3 comes in without the focus.
+            for window in [1, 3] {
+                let mut ops = vec![Op::AddOutput(1)];
+                ops.extend(order.iter().copied().map(add));
+                ops.extend([
+                    Op::MinimizeWindow(1),
+                    Op::MinimizeWindow(4),
+                    Op::CenterColumn,
+                    Op::CompleteAnimations,
+                    remove.clone(),
+                    Op::CompleteAnimations,
+                ]);
+                if window == 1 {
+                    ops.push(Op::UnminimizeWindow(1));
+                } else {
+                    ops.extend([
+                        Op::FocusWorkspaceDown,
+                        Op::FocusWorkspaceDown,
+                        add(3),
+                        Op::MoveWindowToWorkspace {
+                            window_id: Some(3),
+                            workspace_idx: 0,
+                        },
+                        Op::FocusWorkspace(0),
+                    ]);
+                }
+                ops.push(Op::CompleteAnimations);
+                let layout = check_ops_with_options(window_sized_options(), ops);
+                assert_eq!(
+                    window_render_pos(&layout, window).x,
+                    16.,
+                    "{remove:?} {order:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn centered_window_comes_back_where_it_was_minimized() {
+    let add = |id| Op::AddWindow {
+        params: TestWindowParams::new(id),
+    };
+    // Alone, and with minimized windows next to it.
+    for order in [&[1][..], &[1, 2], &[2, 1], &[2, 1, 3]] {
+        for in_between in [vec![], vec![add(4), Op::CloseWindow(4)]] {
+            let mut ops = vec![Op::AddOutput(1)];
+            ops.extend(order.iter().copied().map(add));
+            ops.extend([
+                Op::MinimizeWindow(2),
+                Op::MinimizeWindow(3),
+                Op::CenterColumn,
+                Op::CompleteAnimations,
+                Op::MinimizeWindow(1),
+            ]);
+            ops.extend(in_between);
+            ops.extend([Op::UnminimizeWindow(1), Op::CompleteAnimations]);
+            let layout = check_ops_with_options(window_sized_options(), ops);
+            assert_eq!(window_render_pos(&layout, 1).x, 590., "{order:?}");
+        }
+    }
+}
+
+#[test]
+fn restored_window_is_fully_on_screen() {
+    // The place where the window was minimized is no longer in the working area.
+    let layout = check_ops_with_options(
+        window_sized_options(),
+        [
+            Op::AddOutput(1),
+            Op::AddWindow {
+                params: TestWindowParams::new(1),
+            },
+            Op::CenterColumn,
+            Op::CompleteAnimations,
+            Op::MinimizeWindow(1),
+            Op::UpdateConfig {
+                layout_config: Box::new(niri_config::LayoutPart {
+                    struts: Some(Struts {
+                        left: FloatOrInt(700.),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+            },
+            Op::UnminimizeWindow(1),
+            Op::CompleteAnimations,
+        ],
+    );
+    assert_eq!(window_render_pos(&layout, 1).x, 716.);
+}
