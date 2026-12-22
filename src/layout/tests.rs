@@ -3558,6 +3558,48 @@ fn output_scale_changes_during_interactive_move() {
 }
 
 #[test]
+fn toggling_floating_during_interactive_move_unmaximizes() {
+    let toggle = || Op::ToggleWindowFloating { id: None };
+    for (toggles, is_maximized) in [
+        (vec![], true),
+        (vec![toggle()], false),
+        (vec![toggle(), toggle()], false),
+    ] {
+        let mut layout = check_ops([
+            Op::AddOutput(1),
+            Op::AddWindow {
+                params: TestWindowParams::new(1),
+            },
+            Op::MaximizeWindowToEdges { id: Some(1) },
+            Op::Communicate(1),
+            Op::InteractiveMoveBegin {
+                window: 1,
+                output_idx: 1,
+                px: 0.,
+                py: 0.,
+            },
+            Op::InteractiveMoveUpdate {
+                window: 1,
+                dx: 1000.,
+                dy: 0.,
+                output_idx: 1,
+                px: 0.,
+                py: 0.,
+            },
+        ]);
+        let is_floating = toggles.len() == 1;
+        check_ops_on_layout(&mut layout, toggles);
+        check_ops_on_layout(&mut layout, [Op::InteractiveMoveEnd { window: 1 }]);
+
+        let ws = layout.active_workspace().unwrap();
+        let window = ws.windows().next().unwrap();
+        let mode = window.pending_sizing_mode();
+        assert_eq!(mode.is_maximized(), is_maximized);
+        assert_eq!(ws.is_floating(&1), is_floating);
+    }
+}
+
+#[test]
 fn add_window_next_to_only_interactively_moved_without_outputs() {
     let ops = [
         Op::AddWindow {

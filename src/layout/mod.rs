@@ -4077,6 +4077,9 @@ impl<W: LayoutElement> Layout<W> {
                 move_.is_floating = !move_.is_floating;
                 // When going to floating, restore the floating window size.
                 if move_.is_floating {
+                    // That unmaximizes it, so don't maximize it on drop if it goes back to tiling.
+                    move_.is_maximized = false;
+
                     let floating_size = move_.tile.floating_window_size;
                     let win = move_.tile.window_mut();
                     let mut size =
