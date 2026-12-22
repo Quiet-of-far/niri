@@ -10960,6 +10960,129 @@ fn move_column_left_skips_minimized_outside_grid() {
 }
 
 #[test]
+fn grid_move_column_without_focus_onto_minimized_cell() {
+    let layout = check_ops([
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::AddWindow {
+            params: TestWindowParams::new(2),
+        },
+        Op::MinimizeWindow(1),
+        Op::ToggleGridOverview,
+        Op::MoveColumnToIndex {
+            index: 1,
+            focus: false,
+        },
+    ]);
+
+    // The minimized window took the place of the moved one, but it can't be active.
+    let ws = layout.active_workspace().unwrap();
+    assert_eq!(ws.active_window().map(|w| *w.id()), Some(2));
+}
+
+/// Applies `op` to four columns with the second one minimized and `active` focused, and checks the
+/// window order and the active window.
+#[track_caller]
+fn check_move_past_minimized(
+    grid: bool,
+    active: usize,
+    op: Op,
+    expected_order: [usize; 4],
+    expected_active: usize,
+) {
+    let desc = format!("{op:?}");
+    let mut layout = check_ops((1..=4).fold(vec![Op::AddOutput(1)], |mut ops, id| {
+        ops.push(Op::AddWindow {
+            params: TestWindowParams::new(id),
+        });
+        ops
+    }));
+    check_ops_on_layout(
+        &mut layout,
+        [Op::MinimizeWindow(2), Op::FocusWindow(active)],
+    );
+    if grid {
+        check_ops_on_layout(&mut layout, [Op::ToggleGridOverview]);
+    }
+    check_ops_on_layout(&mut layout, [op]);
+
+    let ws = layout.active_workspace().unwrap();
+    let order: Vec<usize> = ws.windows().map(|w| *w.id()).collect();
+    assert_eq!(order, expected_order, "{desc}");
+    let active = ws.active_window().map(|w| *w.id());
+    assert_eq!(active, Some(expected_active), "{desc}");
+}
+
+#[test]
+fn move_column_without_focus_past_minimized() {
+    let focus = false;
+    let (left, right) = (ScrollDirection::Left, ScrollDirection::Right);
+
+    // The next visible column takes the place of the moved one and becomes active, same as if the
+    // minimized window wasn't there.
+    for op in [
+        Op::MoveColumnRight { focus },
+        Op::MoveColumnToIndex { index: 2, focus },
+        Op::SwapWindowInDirection {
+            direction: right,
+            focus,
+        },
+    ] {
+        check_move_past_minimized(false, 1, op, [2, 3, 1, 4], 3);
+    }
+    let op = Op::MoveColumnToLast { focus };
+    check_move_past_minimized(false, 1, op, [2, 3, 4, 1], 3);
+
+    for op in [
+        Op::MoveColumnLeft { focus },
+        Op::MoveColumnToFirst { focus },
+        Op::MoveColumnToIndex { index: 1, focus },
+        Op::SwapWindowInDirection {
+            direction: left,
+            focus,
+        },
+    ] {
+        check_move_past_minimized(false, 3, op, [3, 1, 2, 4], 1);
+    }
+}
+
+#[test]
+fn grid_move_column_without_focus_past_minimized() {
+    let focus = false;
+    let (left, right) = (ScrollDirection::Left, ScrollDirection::Right);
+
+    // Only the minimized cell was crossed, so the moved column stays active.
+    for op in [
+        Op::MoveColumnRight { focus },
+        Op::MoveColumnToIndex { index: 2, focus },
+        Op::SwapWindowInDirection {
+            direction: right,
+            focus,
+        },
+    ] {
+        check_move_past_minimized(true, 1, op, [2, 1, 3, 4], 1);
+    }
+    for op in [
+        Op::MoveColumnLeft { focus },
+        Op::MoveColumnToIndex { index: 2, focus },
+        Op::SwapWindowInDirection {
+            direction: left,
+            focus,
+        },
+    ] {
+        check_move_past_minimized(true, 3, op, [1, 3, 2, 4], 3);
+    }
+
+    // Further moves cross visible columns too.
+    let op = Op::MoveColumnToLast { focus };
+    check_move_past_minimized(true, 1, op, [2, 3, 4, 1], 3);
+    let op = Op::MoveColumnToFirst { focus };
+    check_move_past_minimized(true, 3, op, [3, 1, 2, 4], 1);
+}
+
+#[test]
 fn grid_moving_minimized_cell_keeps_it_minimized() {
     let mut layout = grid_with_minimized_middle(2);
 

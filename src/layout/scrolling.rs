@@ -2362,13 +2362,21 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         if focus {
             self.activate_column_with_anim_config(new_idx, config);
         } else {
+            // The column that took the place of the moved one becomes active. If that's a
+            // placeholder, take the next interactive column in the direction of the move, as if
+            // the placeholder wasn't there. At the latest, that's the moved column itself.
+            let old_idx = self.active_column_idx;
+            let idx = if self.column_is_interactive(old_idx) {
+                old_idx
+            } else if old_idx < new_idx {
+                self.next_interactive_column(old_idx).unwrap_or(old_idx)
+            } else {
+                self.prev_interactive_column(old_idx).unwrap_or(old_idx)
+            };
+
             // Make sure the newly active window stays in view.
-            self.animate_view_offset_to_column_with_config(
-                None,
-                self.active_column_idx,
-                None,
-                config,
-            );
+            self.animate_view_offset_to_column_with_config(None, idx, None, config);
+            self.active_column_idx = idx;
             // Clear flags since the active window changed.
             self.activate_prev_column_on_removal = None;
             self.view_offset_to_restore = None;
