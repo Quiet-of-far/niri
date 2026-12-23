@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use client::ClientId;
 use niri_config::Config;
 use smithay::backend::input::{InputTime, KeyState};
@@ -12,6 +14,7 @@ use super::grid_input::press_key;
 use super::*;
 use crate::input::move_grab::MoveGrab;
 use crate::input::resize_grab::ResizeGrab;
+use crate::input::touch_overview_grab::TouchOverviewGrab;
 use crate::input::AnyStartData;
 use crate::niri::RedrawState;
 use crate::protocols::ext_workspace::ExtWorkspaceHandler;
@@ -537,4 +540,85 @@ fn assigning_a_workspace_to_a_removed_output_does_nothing() {
     let ws = f.niri().layout.active_workspace().unwrap();
     assert_eq!(ws.windows().count(), 1);
     assert_eq!(ws.current_output().unwrap().name(), "headless-2");
+}
+
+#[test]
+fn right_click_after_the_dragged_window_closed() {
+    // Before and after the window comes out of its column.
+    for (distance, comes_out) in [(100., false), (300., true)] {
+        let (mut f, id) = set_up(Config::default());
+        let surface = add_window(&mut f, id);
+        grab_active_window(&mut f, id, BTN_LEFT, (0., 0.), (10., distance));
+        assert_eq!(f.niri().layout.interactive_move_is_moving(), comes_out);
+
+        let window = f.client(id).window(&surface);
+        window.attach_null();
+        window.commit();
+        f.double_roundtrip(id);
+        assert_eq!(f.niri().layout.windows().count(), 0);
+
+        button(&mut f, id, BTN_RIGHT, ButtonState::Pressed);
+        button(&mut f, id, BTN_RIGHT, ButtonState::Released);
+        button(&mut f, id, BTN_LEFT, ButtonState::Released);
+        assert!(!f.niri().seat.get_pointer().unwrap().is_grabbed());
+    }
+}
+
+#[test]
+fn second_finger_after_the_window_dragged_in_the_overview_closed() {
+    let (mut f, id) = set_up(Config::default());
+    let surface = add_window(&mut f, id);
+    f.niri().layout.toggle_overview();
+    f.niri_complete_animations();
+
+    let output = f.niri_output(2);
+    let window = f.niri().layout.focus().unwrap().window.clone();
+    // The middle of the output.
+    let location = Point::from((1920. + 640., 360.));
+    let pos_within_output = Point::from((640., 360.));
+
+    let touch = f.niri().seat.add_touch();
+    let serial = SERIAL_COUNTER.next_serial();
+    let down = |finger: u32, micros| DownEvent {
+        slot: Some(finger).into(),
+        location,
+        serial,
+        time: InputTime::from_micros(micros),
+    };
+    let start_data = AnyStartData::Touch(GrabStartData {
+        focus: None,
+        slot: Some(1).into(),
+        location,
+    });
+    let grab = TouchOverviewGrab::new(
+        start_data,
+        Duration::ZERO,
+        output,
+        pos_within_output,
+        None,
+        false,
+        Some(window),
+    );
+    let state = f.niri_state();
+    touch.down(state, None, &down(1, 1));
+    touch.set_grab(state, grab, serial);
+    // Holding the finger for a second picks the window up.
+    let motion = MotionEvent {
+        slot: Some(1).into(),
+        location: location + Point::from((0., 300.)),
+        time: InputTime::from_micros(1_000_000),
+    };
+    touch.motion(state, None, &motion);
+    touch.frame(state);
+    assert!(f.niri().layout.interactive_move_is_moving());
+
+    let window = f.client(id).window(&surface);
+    window.attach_null();
+    window.commit();
+    f.double_roundtrip(id);
+    assert_eq!(f.niri().layout.windows().count(), 0);
+
+    let state = f.niri_state();
+    touch.down(state, None, &down(2, 1_000_001));
+    touch.frame(state);
 }
