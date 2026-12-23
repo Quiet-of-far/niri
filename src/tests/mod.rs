@@ -17,6 +17,7 @@ mod grid_focus_follows_mouse;
 mod grid_input;
 mod grid_scroll;
 mod layer_shell;
+mod output_edges;
 mod pick_color;
 mod pointer_warping;
 mod remove_output;

@@ -4508,15 +4508,21 @@ impl Niri {
         self.queue_redraw_all();
     }
 
+    /// Returns the output at this position, and the position within that output.
     pub fn output_under(&self, pos: Point<f64, Logical>) -> Option<(&Output, Point<f64, Logical>)> {
         let output = self.global_space.output_under(pos).next()?;
-        let pos_within_output = pos
-            - self
-                .global_space
-                .output_geometry(output)
-                .unwrap()
-                .loc
-                .to_f64();
+        let geo = self.global_space.output_geometry(output).unwrap().to_f64();
+        let mut pos_within_output = pos - geo.loc;
+
+        // The geometry is rounded up to whole logical pixels, but with a fractional scale, the
+        // output can end within the last one. The pointer gets there, but nothing else does: no
+        // workspace and no window. So go by the last position that is really on the output.
+        let last_pixel = geo.size.to_point() - Point::from((1., 1.));
+        if pos_within_output.x > last_pixel.x || pos_within_output.y > last_pixel.y {
+            let size = output_size(output);
+            pos_within_output.x = f64::min(pos_within_output.x, size.w.next_down());
+            pos_within_output.y = f64::min(pos_within_output.y, size.h.next_down());
+        }
 
         Some((output, pos_within_output))
     }
