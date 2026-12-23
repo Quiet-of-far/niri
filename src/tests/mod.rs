@@ -9,6 +9,7 @@ mod animations;
 mod binds;
 mod confine_mouse;
 mod floating;
+mod frame_callbacks;
 mod fullscreen;
 mod grid_actions;
 mod grid_activation;

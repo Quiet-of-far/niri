@@ -16,7 +16,9 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::Resource as _;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Serial, Size, Transform};
-use smithay::wayland::compositor::{remove_pre_commit_hook, with_states, HookId, SurfaceData};
+use smithay::wayland::compositor::{
+    remove_pre_commit_hook, with_states, HookId, SurfaceAttributes, SurfaceData,
+};
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::xdg::{
     SurfaceCachedState, ToplevelCachedState, ToplevelConfigure, ToplevelSurface,
@@ -53,6 +55,26 @@ use crate::utils::{
 
 const SUSPENDED_STATE_SINCE: u32 = 6;
 
+/// How many frame callbacks a window out of view gets to draw a size that it was asked for.
+///
+/// Usually, it takes a handful. More are for windows that go on drawing in their old size while
+/// they are busy with the new one. There has to be an end, because some windows never respond.
+const MAX_FRAME_CALLBACKS_TO_RESIZE: u8 = 240;
+
+/// How many of them are left once the window has responded.
+///
+/// Some windows draw their new size only with one of the next frames. Others keep a size of their
+/// own, and we can't tell which one this is.
+const MAX_FRAME_CALLBACKS_AFTER_RESPONSE: u8 = 3;
+
+/// Frame callbacks for a window that was asked for another size.
+#[derive(Debug)]
+struct FrameCallbacksToResize {
+    /// The last configure.
+    serial: Serial,
+    left: u8,
+}
+
 #[derive(Debug)]
 pub struct Mapped {
     pub window: Window,
@@ -85,6 +107,15 @@ pub struct Mapped {
     /// We set this after sending a configure to give invisible windows a chance to respond to
     /// resizes immediately, without waiting for a 1 second throttled callback.
     needs_frame_callback: bool,
+
+    /// The frame callbacks that this window can still get out of view to draw its new size.
+    ///
+    /// The one above isn't enough for that when the window hasn't committed yet what it's drawing,
+    /// or when it draws once more in its old size.
+    frame_callbacks_to_resize: Option<FrameCallbacksToResize>,
+
+    /// Whether to redraw the output of this window, so that it gets its frame callback.
+    needs_redraw_for_frame_callback: bool,
 
     /// Data of the offscreen element rendered in place of this window.
     ///
@@ -318,6 +349,8 @@ impl Mapped {
             need_to_recompute_rules: false,
             needs_configure: false,
             needs_frame_callback: false,
+            frame_callbacks_to_resize: None,
+            needs_redraw_for_frame_callback: false,
             offscreen_data: RefCell::new(None),
             is_urgent: false,
             is_minimized: false,
@@ -608,16 +641,49 @@ impl Mapped {
         let needs_frame_callback = self.needs_frame_callback;
         self.needs_frame_callback = false;
 
+        let is_resizing = self.frame_callbacks_to_resize.is_some();
+        let was_sent = Cell::new(false);
+        let was_sent_ref = &was_sent;
+
         let should_send = move |surface: &WlSurface, states: &SurfaceData| {
             // Let primary_scan_out_output() run its logic and update internal state.
-            if let Some(output) = primary_scan_out_output(surface, states) {
-                return Some(output);
+            let output = primary_scan_out_output(surface, states)
+                // Send unconditionally to all surfaces if the window needs a surface callback.
+                .or_else(|| needs_frame_callback.then(|| output.clone()));
+
+            // Count only what the window waits for, so that it doesn't matter how long it takes to
+            // draw.
+            if is_resizing && output.is_some() {
+                let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+                if !attributes.current().frame_callbacks.is_empty() {
+                    was_sent_ref.set(true);
+                }
             }
 
-            // Send unconditionally to all surfaces if the window needs a surface callback.
-            needs_frame_callback.then(|| output.clone())
+            output
         };
         self.window.send_frame(output, time, throttle, should_send);
+
+        if was_sent.get() {
+            if let Some(callbacks) = &mut self.frame_callbacks_to_resize {
+                callbacks.left = callbacks.left.saturating_sub(1);
+            }
+        }
+    }
+
+    /// Whether the window should get frame callbacks even when it's out of view, because it has yet
+    /// to draw the size that it was asked for.
+    pub fn needs_frame_callbacks_to_resize(&self) -> bool {
+        let callbacks = self.frame_callbacks_to_resize.as_ref();
+        callbacks.is_some_and(|callbacks| callbacks.left > 0) && !self.has_requested_size()
+    }
+
+    pub fn take_needs_redraw_for_frame_callback(&mut self) -> bool {
+        std::mem::take(&mut self.needs_redraw_for_frame_callback)
+    }
+
+    fn has_requested_size(&self) -> bool {
+        self.requested_size() == Some(self.window.geometry().size)
     }
 
     pub fn update_tiled_state(&self, prefer_no_csd: bool) {
@@ -1313,6 +1379,17 @@ impl LayoutElement for Mapped {
             // are no longer suspended (e.g. mpv).
             if !only_set_suspended {
                 self.needs_frame_callback = true;
+
+                // When it was asked for another size and then for the current one again, it can
+                // still draw the one in between.
+                let has_size = self.has_requested_size();
+                if !has_size || self.frame_callbacks_to_resize.is_some() {
+                    self.frame_callbacks_to_resize = Some(FrameCallbacksToResize {
+                        serial,
+                        left: MAX_FRAME_CALLBACKS_TO_RESIZE,
+                    });
+                }
+                self.needs_redraw_for_frame_callback |= !has_size;
             }
 
             if self.animate_next_configure {
@@ -1607,6 +1684,15 @@ impl LayoutElement for Mapped {
         if let Some(RequestSizeOnce::WaitingForCommit(serial)) = &self.request_size_once {
             if commit_serial.is_no_older_than(serial) {
                 self.request_size_once = Some(RequestSizeOnce::UseWindowSize);
+            }
+        }
+
+        if let Some(callbacks) = &mut self.frame_callbacks_to_resize {
+            if commit_serial.is_no_older_than(&callbacks.serial) {
+                callbacks.left = callbacks.left.min(MAX_FRAME_CALLBACKS_AFTER_RESPONSE);
+                if self.has_requested_size() {
+                    self.frame_callbacks_to_resize = None;
+                }
             }
         }
 

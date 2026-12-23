@@ -552,6 +552,13 @@ impl Window {
         self.viewport.set_destination(i32::from(w), i32::from(h));
     }
 
+    /// Asks for a frame callback for the next commit.
+    pub fn request_frame(&self) -> Arc<SyncData> {
+        let data = Arc::new(SyncData::default());
+        self.surface.frame(&self.qh, data.clone());
+        data
+    }
+
     pub fn set_fullscreen(&self, output: Option<&WlOutput>) {
         self.xdg_toplevel.set_fullscreen(output);
     }
