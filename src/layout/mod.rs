@@ -4417,6 +4417,17 @@ impl<W: LayoutElement> Layout<W> {
         target_ws_idx: Option<usize>,
         activate: bool,
     ) {
+        // Taking the column out of its workspace and putting it back would change its place and the
+        // view position.
+        let is_there_already = |mon: &Monitor<W>| {
+            let last_idx = mon.workspaces.len() - 1;
+            mon.output == *output
+                && target_ws_idx.is_none_or(|idx| idx.min(last_idx) == mon.active_workspace_idx)
+        };
+        if self.active_monitor_ref().is_some_and(is_there_already) {
+            return;
+        }
+
         if let Some((ws_id, focus_id, window_visual_snapshots)) = self.active_grid_overview_action()
         {
             self.move_column_to_output_unchecked(output, target_ws_idx, activate);

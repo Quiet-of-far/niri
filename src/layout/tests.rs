@@ -13220,3 +13220,46 @@ fn expand_column_to_available_width_ignores_minimized_windows() {
     let (tile, _) = column.unwrap().tiles().next().unwrap();
     assert_eq!(tile.window().requested_size().unwrap().w, 300);
 }
+
+#[test]
+fn moving_column_to_its_own_output_does_nothing() {
+    let move_column = |target_ws_idx, activate| Op::MoveColumnToOutput {
+        output_id: 1,
+        target_ws_idx,
+        activate,
+    };
+    for (target_ws_idx, activate) in [(None, true), (None, false), (Some(0), true)] {
+        // The view stays where it is.
+        let mut layout = check_ops_with_options(
+            window_sized_options(),
+            [
+                Op::AddOutput(1),
+                Op::AddWindow {
+                    params: TestWindowParams::new(1),
+                },
+                Op::CenterColumn,
+                Op::CompleteAnimations,
+            ],
+        );
+        let pos = window_render_pos(&layout, 1);
+        assert_eq!(pos.x, 590.);
+        let ops = [move_column(target_ws_idx, activate), Op::CompleteAnimations];
+        check_ops_on_layout(&mut layout, ops);
+        assert_eq!(window_render_pos(&layout, 1), pos);
+
+        // The column keeps its place among the others, and the focus.
+        for active in 1..=3 {
+            let mut layout = three_column_grid_layout(active);
+            check_ops_on_layout(&mut layout, [move_column(target_ws_idx, activate)]);
+            assert_window_order(&layout, [1, 2, 3]);
+            assert_eq!(layout.focus().map(|win| *win.id()), Some(active));
+        }
+
+        // In the grid, a minimized window stays minimized.
+        let mut layout = grid_with_minimized_middle(2);
+        check_ops_on_layout(&mut layout, [move_column(target_ws_idx, activate)]);
+        assert_window_order(&layout, [1, 2, 3]);
+        assert!(layout.is_window_minimized(&2));
+        assert_eq!(layout.grid_focused_window_id(), Some(2));
+    }
+}
