@@ -25,6 +25,8 @@ Without a remaining monitor, the window drops right there, so it's in that place
 
 You can resize windows by holding <kbd>Mod</kbd> and the right mouse button.
 
+If a monitor disconnects while you're resizing a window, the resize ends as if you released the button.
+
 #### Reset Window Height
 
 <sup>Since: 0.1.6</sup>

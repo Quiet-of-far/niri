@@ -932,6 +932,13 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn remove_output(&mut self, output: &Output) {
+        // A resize follows how far the pointer is from where it started. If the pointer is on no
+        // output after this (it was on this one, or the others change their positions), its next
+        // motion makes it jump, and the window would take on a size that nobody asked for.
+        for ws in self.workspaces_mut() {
+            ws.interactive_resize_end(None);
+        }
+
         // A window that's being dragged is on no workspace, so it doesn't move along with the
         // workspaces below.
         let dragged = self

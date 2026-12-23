@@ -174,40 +174,90 @@ fn set_fullscreen_on_removed_output_does_not_panic() {
 }
 
 #[test]
-fn resizing_goes_on_after_the_output_is_gone() {
-    let (mut f, id) = set_up(Config::default());
-    let surface = add_window(&mut f, id);
-    // Takes on the size that niri asks for, and returns the width.
-    let resize = |f: &mut Fixture| {
-        // Once for the size, and once more for the one that waited for this commit.
-        for _ in 0..2 {
+fn resizing_ends_when_an_output_is_gone() {
+    // The first output is the other one, but without it the second one takes its position.
+    for (floating, removed) in [(false, 2), (false, 1), (true, 2), (true, 1)] {
+        let (mut f, id) = set_up(Config::default());
+        let surface = add_window(&mut f, id);
+        if floating {
+            f.niri().layout.toggle_window_floating(None);
+            f.double_roundtrip(id);
+            f.niri_complete_animations();
+        }
+
+        let mut acked = 0;
+        // Takes on the size that niri asks for, and returns the width.
+        let mut resize = |f: &mut Fixture| loop {
             let window = f.client(id).window(&surface);
-            let (width, height) = window.configures_received.last().unwrap().1.size;
+            let (serial, configure) = window.configures_received.last().unwrap();
+            let (width, height) = configure.size;
+            if *serial == acked {
+                return width;
+            }
+            acked = *serial;
             window.set_size(width as u16, height as u16);
             window.ack_last_and_commit();
             f.double_roundtrip(id);
-        }
-        let window = f.client(id).window(&surface);
-        window.configures_received.last().unwrap().1.size.0
+        };
+
+        // Grab the right edge.
+        grab_active_window(&mut f, id, BTN_RIGHT, (40., 0.), (20., 0.));
+        let pointer = f.niri().seat.get_pointer().unwrap();
+        let is_resizing = || pointer.with_grab(|_, grab| grab.as_any().is::<ResizeGrab>());
+        assert_eq!(is_resizing(), Some(true));
+        let width = resize(&mut f);
+
+        // The pointer isn't on an output any more, so its next motion takes it to one.
+        remove_output(&mut f, removed);
+        f.double_roundtrip(id);
+        assert!(f.niri().output_under(pointer.current_location()).is_none());
+        let virtual_pointer = f.client(id).state.virtual_pointer();
+        virtual_pointer.motion(0, 30., 0.);
+        virtual_pointer.frame();
+        f.double_roundtrip(id);
+        assert!(f.niri().output_under(pointer.current_location()).is_some());
+
+        assert_eq!(
+            resize(&mut f),
+            width,
+            "floating: {floating}, removed: {removed}"
+        );
+        assert!(!pointer.is_grabbed());
+        button(&mut f, id, BTN_RIGHT, ButtonState::Released);
+    }
+}
+
+#[test]
+fn resized_window_is_in_view_after_another_output_is_gone() {
+    let (mut f, id) = set_up(Config::default());
+    // This one fills most of the output.
+    let surface = add_window(&mut f, id);
+    f.client(id).window(&surface).set_size(1000, 600);
+    draw(&mut f, id, &surface);
+    let surface = add_window(&mut f, id);
+
+    let right_edge = |f: &mut Fixture| {
+        let center = active_window_center(f);
+        let output = f.niri().layout.active_output().unwrap().clone();
+        let geo = f.niri().global_space.output_geometry(&output).unwrap();
+        let ws = f.niri().layout.active_workspace().unwrap();
+        let width = ws.active_window().unwrap().window.geometry().size.w;
+        center.x - f64::from(geo.loc.x) + f64::from(width) / 2.
     };
 
-    // Grab the right edge.
-    let start = grab_active_window(&mut f, id, BTN_RIGHT, (40., 0.), (20., 0.));
-    let pointer = f.niri().seat.get_pointer().unwrap();
-    let is_resizing = || pointer.with_grab(|_, grab| grab.as_any().is::<ResizeGrab>());
-    assert_eq!(is_resizing(), Some(true));
-    let width = resize(&mut f);
-
-    remove_output(&mut f, 2);
-    draw(&mut f, id, &surface);
-    f.niri_state().move_cursor(start + Point::from((120., 0.)));
+    grab_active_window(&mut f, id, BTN_RIGHT, (40., 0.), (100., 0.));
+    let window = f.client(id).window(&surface);
+    window.set_size(300, 600);
+    window.ack_last_and_commit();
     f.double_roundtrip(id);
-    assert_eq!(is_resizing(), Some(true));
-    assert_eq!(resize(&mut f), width + 100);
+    f.niri_complete_animations();
+    // The view stays where it is during the resize.
+    assert!(right_edge(&mut f) > 1280.);
 
-    button(&mut f, id, BTN_RIGHT, ButtonState::Released);
-    assert!(!pointer.is_grabbed());
-    draw(&mut f, id, &surface);
+    // Like after a release, the window doesn't have to draw for this.
+    remove_output(&mut f, 1);
+    f.niri_complete_animations();
+    assert!(right_edge(&mut f) <= 1280.);
 }
 
 #[test]

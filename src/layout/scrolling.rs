@@ -4716,15 +4716,13 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             return;
         };
 
-        if let Some(window) = window {
-            if window != &resize.window {
-                return;
-            }
+        if window.is_some_and(|window| window != &resize.window) {
+            return;
+        }
 
-            // Animate the active window into view right away.
-            if self.columns[self.active_column_idx].contains(window) {
-                self.animate_view_offset_to_column(None, self.active_column_idx, None);
-            }
+        // Animate the active window into view right away.
+        if self.columns[self.active_column_idx].contains(&resize.window) {
+            self.animate_view_offset_to_column(None, self.active_column_idx, None);
         }
 
         self.interactive_resize = None;
