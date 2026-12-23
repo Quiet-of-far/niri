@@ -4185,6 +4185,16 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
         if self.grid_move_guard() {
+            // Don't restore a minimized window if there's nothing to change.
+            let is_minimized_there = |ws: &Workspace<W>| {
+                ws.grid_focused_window_id().is_some_and(|id| {
+                    ws.has_minimized_window(&id) && ws.is_floating(&id) == floating
+                })
+            };
+            if window.is_none() && self.active_workspace().is_some_and(is_minimized_there) {
+                return;
+            }
+
             self.run_grid_window_action(window, |ws, window| {
                 ws.set_window_floating(window, floating)
             });
@@ -6795,14 +6805,16 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     /// Runs `action` on `window`'s workspace while the grid shows, then refreshes the grid. Without
-    /// a window, it acts on the window in the grid's focused cell, like the move binds.
+    /// a window, it acts on the window in the grid's focused cell, after restoring a minimized one.
     fn run_grid_window_action(
         &mut self,
         window: Option<&W::Id>,
         action: impl FnOnce(&mut Workspace<W>, Option<&W::Id>),
     ) {
         let Some(id) = window else {
-            self.run_active_grid_move_action(|this| {
+            // A window that stays minimized can't become the active one, so the action would be for
+            // another window.
+            self.run_active_grid_overview_action(|this| {
                 if let Some(ws) = this.active_workspace_mut() {
                     action(ws, None);
                 }

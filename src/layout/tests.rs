@@ -12250,6 +12250,49 @@ fn toggle_window_floating_switches_the_focused_cell_in_the_grid() {
 }
 
 #[test]
+fn switching_a_minimized_cell_to_floating_restores_it() {
+    let is_floating = |layout: &Layout<TestWindow>| {
+        let ws = layout.active_workspace().unwrap();
+        [1, 2, 3].map(|id| ws.is_floating(&id))
+    };
+    let check_restored = |layout: &Layout<TestWindow>| {
+        assert!(!layout.is_window_minimized(&2));
+        assert!(layout.is_grid_overview_open());
+        assert_eq!(layout.grid_focused_window_id(), Some(2));
+    };
+    let set_floating = |floating| Op::SetWindowFloating { id: None, floating };
+
+    for op in [Op::ToggleWindowFloating { id: None }, set_floating(true)] {
+        let mut layout = grid_with_minimized_middle(2);
+        check_ops_on_layout(&mut layout, [op]);
+        assert_eq!(is_floating(&layout), [false, true, false]);
+        check_restored(&layout);
+    }
+
+    for op in [Op::ToggleWindowFloating { id: None }, set_floating(false)] {
+        let mut layout = grid_with_minimized_middle(2);
+        let minimize = Op::SetWindowMinimized {
+            window: 2,
+            minimize: true,
+        };
+        // It stays minimized if there's nothing to change.
+        check_ops_on_layout(&mut layout, [set_floating(false)]);
+        assert!(layout.is_window_minimized(&2));
+        check_ops_on_layout(
+            &mut layout,
+            [set_floating(true), minimize, set_floating(true)],
+        );
+        assert!(layout.is_window_minimized(&2));
+        assert_eq!(is_floating(&layout), [false, true, false]);
+        assert_eq!(layout.grid_focused_window_id(), Some(2));
+
+        check_ops_on_layout(&mut layout, [op]);
+        assert_eq!(is_floating(&layout), [false; 3]);
+        check_restored(&layout);
+    }
+}
+
+#[test]
 fn grid_dropping_a_floating_window_moves_it_on_from_where_it_was_dropped() {
     let mut floating = TestWindowParams::new(3);
     floating.is_floating = true;
