@@ -6145,6 +6145,18 @@ impl Niri {
         };
 
         self.layout.refresh(layout_is_active);
+
+        // Frame callbacks are sent along with a redraw. A window out of view needs one to draw its
+        // new size, even if nothing else has changed.
+        let mut outputs = HashSet::new();
+        self.layout.with_windows_mut(|mapped, output| {
+            if mapped.take_needs_redraw_for_frame_callback() {
+                outputs.extend(output.cloned());
+            }
+        });
+        for output in outputs {
+            self.queue_redraw(&output);
+        }
     }
 
     pub fn refresh_idle_inhibit(&mut self) {
@@ -7831,7 +7843,11 @@ impl Niri {
                 continue;
             }
 
+            // Many windows draw a new size only once they got the frame callback for what they drew
+            // before.
+            ignore_primary_output.set(mapped.needs_frame_callbacks_to_resize());
             mapped.send_frame(output, frame_callback_time, None, should_send);
+            ignore_primary_output.set(false);
         }
 
         // Everything else is never force-redrawn.
