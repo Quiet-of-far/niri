@@ -13306,3 +13306,107 @@ fn moving_column_to_its_own_output_does_nothing() {
         assert_eq!(layout.grid_focused_window_id(), Some(2));
     }
 }
+
+#[test]
+fn moving_window_to_where_it_is_changes_nothing() {
+    for bits in 0..32 {
+        let [is_floating, is_minimized, open_grid, smart, with_idx] =
+            [1, 2, 4, 8, 16].map(|bit| bits & bit != 0);
+        let mut params = TestWindowParams::new(2);
+        params.is_floating = is_floating;
+        let mut layout = check_ops([
+            Op::AddOutput(1),
+            Op::AddOutput(2),
+            Op::AddWindow {
+                params: TestWindowParams::new(1),
+            },
+            Op::AddWindow { params },
+            Op::AddWindow {
+                params: TestWindowParams::new(3),
+            },
+            Op::SetWindowMinimized {
+                window: 2,
+                minimize: is_minimized,
+            },
+            Op::FocusWindow(3),
+        ]);
+        if open_grid {
+            check_ops_on_layout(&mut layout, [Op::ToggleGridOverview]);
+            // Window 3 stays the active one.
+            let ws = layout.active_workspace_mut().unwrap();
+            assert!(ws.set_grid_focus_for_window(&2));
+        }
+        check_ops_on_layout(&mut layout, [Op::CompleteAnimations]);
+
+        let output = layout.active_output().unwrap().clone();
+        let activate = if smart {
+            ActivateWindow::Smart
+        } else {
+            ActivateWindow::No
+        };
+        for window in [None, Some(&1), Some(&2), Some(&3)] {
+            let case = format!(
+                "window {window:?}, floating: {is_floating}, minimized: {is_minimized}, \
+                 grid: {open_grid}, smart: {smart}, with idx: {with_idx}"
+            );
+            let before = format!("{layout:?}");
+            layout.move_to_output(window, &output, with_idx.then_some(0), activate);
+            assert_eq!(layout.is_window_minimized(&2), is_minimized, "{case}");
+            assert_eq!(
+                layout.grid_focused_window_id(),
+                open_grid.then_some(2),
+                "{case}"
+            );
+            assert!(format!("{layout:?}") == before, "to output, {case}");
+
+            layout.move_to_workspace(window, 0, activate);
+            assert_eq!(
+                layout.grid_focused_window_id(),
+                open_grid.then_some(2),
+                "{case}"
+            );
+            assert!(format!("{layout:?}") == before, "to workspace, {case}");
+        }
+    }
+}
+
+#[test]
+fn moving_window_to_its_own_output_brings_it_to_the_active_workspace() {
+    for open_grid in [false, true] {
+        for activate in [ActivateWindow::Smart, ActivateWindow::Yes] {
+            let mut layout = check_ops([
+                Op::AddOutput(1),
+                Op::AddWindow {
+                    params: TestWindowParams::new(1),
+                },
+                Op::AddWindow {
+                    params: TestWindowParams::new(2),
+                },
+                Op::MoveWindowToWorkspaceDown(false),
+            ]);
+            if open_grid {
+                check_ops_on_layout(&mut layout, [Op::ToggleGridOverview]);
+            }
+            let output = layout.active_output().unwrap().clone();
+            assert_window_ids(&layout, &[1]);
+
+            layout.move_to_output(Some(&2), &output, None, activate);
+            layout.verify_invariants();
+            assert_window_ids(&layout, &[1, 2]);
+            // Only the active window takes the focus along, unless asked to.
+            let focus = if activate == ActivateWindow::Yes {
+                2
+            } else {
+                1
+            };
+            assert_eq!(layout.focus().map(|win| *win.id()), Some(focus));
+        }
+    }
+}
+
+#[track_caller]
+fn assert_window_ids(layout: &Layout<TestWindow>, expected: &[usize]) {
+    let ws = layout.active_workspace().unwrap();
+    let ids: Vec<_> = ws.windows().map(|win| *win.id()).collect();
+    assert_eq!(ids, expected);
+}

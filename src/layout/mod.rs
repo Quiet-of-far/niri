@@ -2758,9 +2758,10 @@ impl<W: LayoutElement> Layout<W> {
             };
             monitor
         };
-        monitor.move_to_workspace(window, idx, activate);
+        let moved = monitor.move_to_workspace(window, idx, activate);
 
-        if let Some((ws_id, focus, snapshots)) = source_grid {
+        // If the window is there already, leave the grid and its focus alone.
+        if let Some((ws_id, focus, snapshots)) = source_grid.filter(|_| moved) {
             self.refresh_grid_workspace_after_action(ws_id, focus, true, snapshots);
         }
     }
@@ -4285,6 +4286,18 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
+    /// Whether the workspace at this index on the output is the active one of the layout.
+    ///
+    /// Without an index, that's the output's active workspace. An index past the end counts as the
+    /// last one.
+    fn is_active_workspace(&self, output: &Output, ws_idx: Option<usize>) -> bool {
+        self.active_monitor_ref().is_some_and(|mon| {
+            let last_idx = mon.workspaces.len() - 1;
+            mon.output == *output
+                && ws_idx.is_none_or(|idx| idx.min(last_idx) == mon.active_workspace_idx)
+        })
+    }
+
     pub fn move_to_output(
         &mut self,
         window: Option<&W::Id>,
@@ -4293,6 +4306,11 @@ impl<W: LayoutElement> Layout<W> {
         activate: ActivateWindow,
     ) {
         if window.is_none() {
+            // Check this before active_grid_overview_action(), which restores a minimized window.
+            if self.is_active_workspace(output, target_ws_idx) {
+                return;
+            }
+
             if let Some((ws_id, focus_id, window_visual_snapshots)) =
                 self.active_grid_overview_action()
             {
@@ -4308,22 +4326,25 @@ impl<W: LayoutElement> Layout<W> {
         }
 
         let source_grid = window.and_then(|window| self.grid_snapshot_for_window(window));
-        self.move_to_output_unchecked(window, output, target_ws_idx, activate);
-        if let Some((ws_id, focus, snapshots)) = source_grid {
+        let moved = self.move_to_output_unchecked(window, output, target_ws_idx, activate);
+
+        // If the window is there already, leave the grid and its focus alone.
+        if let Some((ws_id, focus, snapshots)) = source_grid.filter(|_| moved) {
             self.refresh_grid_workspace_after_action(ws_id, focus, true, snapshots);
         }
     }
 
+    /// Returns whether the window moved.
     fn move_to_output_unchecked(
         &mut self,
         window: Option<&W::Id>,
         output: &Output,
         target_ws_idx: Option<usize>,
         activate: ActivateWindow,
-    ) {
+    ) -> bool {
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
             if window.is_none() || window == Some(move_.tile.window().id()) {
-                return;
+                return false;
             }
         }
 
@@ -4357,12 +4378,12 @@ impl<W: LayoutElement> Layout<W> {
 
             let workspace_idx = target_ws_idx.unwrap_or(monitors[new_idx].active_workspace_idx);
             if mon_idx == new_idx && ws_idx == workspace_idx {
-                return;
+                return false;
             }
 
             let mon = &monitors[new_idx];
             if mon.workspaces.len() <= workspace_idx {
-                return;
+                return false;
             }
 
             let ws_id = mon.workspaces[workspace_idx].id();
@@ -4382,7 +4403,7 @@ impl<W: LayoutElement> Layout<W> {
 
             let ws = &mut mon.workspaces[ws_idx];
             let Some(window) = window.or_else(|| ws.active_window().map(|win| win.id())) else {
-                return;
+                return false;
             };
             let window = window.clone();
 
@@ -4418,6 +4439,10 @@ impl<W: LayoutElement> Layout<W> {
             if mon.workspace_switch.is_none() {
                 monitors[mon_idx].clean_up_workspaces();
             }
+
+            true
+        } else {
+            false
         }
     }
 
@@ -4429,12 +4454,7 @@ impl<W: LayoutElement> Layout<W> {
     ) {
         // Taking the column out of its workspace and putting it back would change its place and the
         // view position.
-        let is_there_already = |mon: &Monitor<W>| {
-            let last_idx = mon.workspaces.len() - 1;
-            mon.output == *output
-                && target_ws_idx.is_none_or(|idx| idx.min(last_idx) == mon.active_workspace_idx)
-        };
-        if self.active_monitor_ref().is_some_and(is_there_already) {
+        if self.is_active_workspace(output, target_ws_idx) {
             return;
         }
 
