@@ -11641,6 +11641,44 @@ fn grid_unminimize_in_place_keeps_the_grid_open_and_focused() {
 }
 
 #[test]
+fn grid_highlight_of_a_restored_window_moves_along_with_it() {
+    for op in [
+        Op::ToggleWindowFloating { id: None },
+        Op::ConsumeOrExpelWindowLeft { id: None },
+    ] {
+        let mut layout = grid_with_minimized_middle(2);
+        let wait = |msec_delta| Op::AdvanceAnimations { msec_delta };
+
+        // Where the highlight and the window are.
+        let locs = |layout: &mut Layout<TestWindow>| {
+            layout.update_render_elements(None);
+            let ws = layout.active_workspace().unwrap();
+            let go = ws.grid_overview().unwrap();
+            let padding = go.options.grid_overview.minimized_highlight.padding;
+            let loc = go.minimized_highlight_loc(&2)?;
+            let (window_loc, _) = ws.grid_window_visual_transform(&2).unwrap();
+            Some((loc + Point::from((padding, padding)), window_loc))
+        };
+        // It fades in first.
+        locs(&mut layout);
+        check_ops_on_layout(&mut layout, [wait(1000)]);
+        let (start, window_start) = locs(&mut layout).unwrap();
+        assert_eq!(start, window_start);
+
+        check_ops_on_layout(&mut layout, [op.clone()]);
+        assert_eq!(locs(&mut layout), Some((start, start)), "{op:?}");
+        for _ in 0..3 {
+            check_ops_on_layout(&mut layout, [wait(50)]);
+            let (loc, window_loc) = locs(&mut layout).unwrap();
+            assert_eq!(loc, window_loc, "{op:?}");
+            assert_ne!(loc, start, "{op:?}");
+        }
+        check_ops_on_layout(&mut layout, [wait(100)]);
+        assert_eq!(locs(&mut layout), None);
+    }
+}
+
+#[test]
 fn grid_overview_picks_up_config_reloads() {
     // The overview is created once and then lives as long as its workspace, so it used to keep
     // serving the options it was first opened with: colors from an included file (matugen and

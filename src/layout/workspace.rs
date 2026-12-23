@@ -1830,7 +1830,7 @@ impl<W: LayoutElement> Workspace<W> {
         Some((Rectangle::new(pos, size), scale))
     }
 
-    /// Sizes the highlights drawn behind the cells of minimized windows.
+    /// Updates the highlights drawn behind minimized windows.
     ///
     /// Minimized windows are only ever on screen in the grid overview, where nothing else sets
     /// them apart from normal windows. The highlight is sized in screen space so it keeps the same
@@ -1840,12 +1840,12 @@ impl<W: LayoutElement> Workspace<W> {
         let scale = self.scale.fractional_scale();
 
         // Every cell is passed along, not just the minimized ones: a cell that was just restored
-        // still has a highlight fading out, and it keeps following that cell's size.
+        // still has a highlight fading out, and it keeps following that window.
         let mut entries = Vec::new();
         if !config.off {
             if let Some(go) = &self.grid_overview {
                 if go.open || go.progress.is_some() {
-                    for (item, info) in &go.layout.entries {
+                    for (item, _) in &go.layout.entries {
                         let id = item.window_id();
                         let Some(win) = self.windows().find(|win| win.id() == id) else {
                             continue;
@@ -1857,14 +1857,8 @@ impl<W: LayoutElement> Workspace<W> {
                             Some((rect, tile.outline_corner_radius().scaled_by(s as f32)))
                         });
 
-                        let (_, visual_scale) = self.grid_item_visual_transform(go, item, info);
-                        let source_size = info.target_size.downscale(info.target_scale.max(0.0001));
-                        let visual_size = source_size.upscale(visual_scale);
-                        let size =
-                            visual_size + Size::from((config.padding * 2., config.padding * 2.));
                         entries.push(MinimizedHighlightEntry {
                             window: id.clone(),
-                            size,
                             is_urgent,
                             is_minimized,
                             tile_rect,
@@ -3822,9 +3816,7 @@ impl<W: LayoutElement> Workspace<W> {
                 // Mark minimized cells. Elements are queued front-to-back, so pushing the
                 // highlight after the cell's windows puts it behind them, where it shows as a
                 // frame around the thumbnail. Cells of other windows are a no-op here.
-                let padding = self.options.grid_overview.minimized_highlight.padding;
-                let loc = visual_pos - Point::from((padding, padding));
-                go.render_minimized_highlight(ctx.renderer, item.window_id(), loc, &mut |elem| {
+                go.render_minimized_highlight(ctx.renderer, item.window_id(), &mut |elem| {
                     push(elem.into())
                 });
             };
