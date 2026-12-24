@@ -852,7 +852,12 @@ impl Tty {
             }
         };
 
-        if render_node.is_some() && node == self.primary_node && self.dmabuf_global.is_none() {
+        // On split DRM systems the GPU may have no KMS resources. The display
+        // controller can still provide the primary render node through EGL.
+        if render_node.is_some()
+            && (node == self.primary_node || render_node == Some(self.primary_render_node))
+            && self.dmabuf_global.is_none()
+        {
             let render_node = self.primary_render_node;
             debug!("initializing the primary renderer");
 
